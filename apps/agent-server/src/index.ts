@@ -1,0 +1,21 @@
+import {fileURLToPath} from 'node:url';
+import {resolve,join} from 'node:path';
+import {existsSync} from 'node:fs';
+import fastifyStatic from '@fastify/static';
+import {Store} from './store.js';
+import {WordClient} from './word-client.js';
+import {PiRuntime} from './agent.js';
+import {createApp} from './app.js';
+
+const root=resolve(fileURLToPath(new URL('../../../',import.meta.url)));
+const data=process.env.YCORE_DATA_DIR??join(root,'.ycore-web');
+const store=new Store(data);await store.init();
+const word=new WordClient(root);
+const app=await createApp(store,word,new PiRuntime(store,word));
+const web=join(root,'apps','web','dist');
+if(existsSync(web))await app.register(fastifyStatic,{root:web});
+else app.get('/',async()=>({message:'请先执行 npm run build，再启动工作台。'}));
+const port=Number(process.env.YCORE_PORT??3210);
+await app.listen({host:'127.0.0.1',port});
+console.log(`YCore 文档工作台：http://127.0.0.1:${port}`);
+for(const signal of ['SIGINT','SIGTERM'] as const)process.once(signal,()=>{void app.close().catch(()=>{process.exitCode=1})});

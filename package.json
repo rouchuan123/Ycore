@@ -1,0 +1,13 @@
+{
+  "name": "ycore-workbench",
+  "private": true,
+  "type": "module",
+  "workspaces": ["apps/*", "packages/*"],
+  "scripts": {
+    "dev": "npm run dev --workspace @ycore/agent-server",
+    "build": "npm run build --workspace @ycore/web && npm run build --workspace @ycore/agent-server",
+    "start": "npm run start --workspace @ycore/agent-server",
+    "test": "npm run test --workspace @ycore/agent-server"
+  },
+  "engines": {"node": ">=22.19"}
+}
