@@ -1,0 +1,32 @@
+import {Client} from '@modelcontextprotocol/sdk/client/index.js';
+import {StdioClientTransport} from '@modelcontextprotocol/sdk/client/stdio.js';
+import {existsSync} from 'node:fs';
+import {join} from 'node:path';
+
+export class WordClient {
+  private client?:Client;
+  private transport?:StdioClientTransport;
+  private pending?:Promise<Client>;
+  private closing=false;
+  constructor(readonly root:string){}
+  async connect():Promise<Client>{
+    if(this.closing)throw new Error('Word MCP 正在关闭');
+    if(this.client)return this.client;
+    if(this.pending)return this.pending;
+    this.pending=(async()=>{
+      const local=join(this.root,'.venv','Scripts','python.exe');
+      const command=process.env.YCORE_PYTHON||(existsSync(local)?local:'python');
+      const transport=new StdioClientTransport({command,args:['-m','ycore_word_mcp'],stderr:'pipe'});
+      const client=new Client({name:'ycore-workbench',version:'0.2.0'});
+      transport.stderr?.on('data',()=>{}); // Do not copy document-bearing errors into HTTP logs.
+      client.onclose=()=>{if(this.client===client){this.client=undefined;this.transport=undefined}};
+      try{await client.connect(transport);this.transport=transport;this.client=client;return client}
+      catch(e){await transport.close().catch(()=>{});throw e}
+    })().finally(()=>{this.pending=undefined});
+    return this.pending;
+  }
+  async tools(){return (await (await this.connect()).listTools()).tools}
+  async call(name:string,args:Record<string,unknown>={},signal?:AbortSignal){return (await this.connect()).callTool({name,arguments:args},undefined,{signal,timeout:45000})}
+  async data(name:string,args:Record<string,unknown>={}){const result=await this.call(name,args);if(result.isError){const text=(result.content as any[]).filter(x=>x.type==='text').map(x=>x.text).join('\n');let message=text;try{message=JSON.parse(text).error.message}catch{}throw new Error(message)}if(result.structuredContent)return result.structuredContent;const text=(result.content as any[]).find(x=>x.type==='text')?.text;return text?JSON.parse(text):{}}
+  async close(){this.closing=true;try{await this.pending?.catch(()=>{});await this.client?.close()}finally{this.client=undefined;this.transport=undefined;this.closing=false}}
+}

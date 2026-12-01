@@ -54,3 +54,10 @@ docs/开发规则.md
 # Local git worktrees
 .worktrees/
 worktrees/
+
+# Local Web workbench
+node_modules/
+apps/*/dist/
+*.egg-info/
+build/
+.ycore-web/
