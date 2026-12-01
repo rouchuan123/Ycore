@@ -1,5 +1,8 @@
 # 环境变量与虚拟环境
 .env
+.env.*
+!.env.example
+!.env.*.example
 .venv/
 venv/
 
@@ -13,26 +16,26 @@ __pycache__/
 .mypy_cache/
 .ruff_cache/
 .coverage
-.superpowers/
+/.superpowers/
 htmlcov/
-tmp/
-.pytest-tmp*
+/tmp/
+/.pytest-tmp*/
 
 
 # 运行输出与本地数据
-outputs/
-.ycore/
+/outputs/
+/.ycore/
 *.sqlite-wal
 *.sqlite-shm
-data/vector_store/
-data/memory/
-data/documents/
-data/simulated/
-data/workspaces.json
+/data/vector_store/
+/data/memory/
+/data/documents/
+/data/simulated/
+/data/workspaces.json
 
 # 本地临时文件
-%TEMP%/
-docs/%TEMP%/
+/%TEMP%/
+/docs/%TEMP%/
 *.tmp
 *.log
 
@@ -43,21 +46,21 @@ docs/%TEMP%/
 Thumbs.db
 .claude/
 
-# 文档
-docs/superpowers/
-rules/
-docs/interview-notes.md
-docs/rag-learning-guide.md
-docs/面试/
-docs/开发规则.md
+# 历史本地笔记与个人资料；当前项目 docs 文档正常跟踪
+/docs/superpowers/
+/docs/interview-notes.md
+/docs/rag-learning-guide.md
+/docs/面试/
+/docs/开发规则.md
 
 # Local git worktrees
-.worktrees/
-worktrees/
+/.worktrees/
+/worktrees/
 
 # Local Web workbench
 node_modules/
-apps/*/dist/
+/apps/*/dist/
 *.egg-info/
-build/
-.ycore-web/
+/python/word-mcp/build/
+/python/word-mcp/dist/
+/.ycore-web/
