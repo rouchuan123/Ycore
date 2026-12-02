@@ -109,13 +109,13 @@ def create_server(worker=None):
         return await invoke("check_document",document_id=document_id)
 
     @server.tool(annotations=write)
-    async def word_apply_style(document_id:DocId,target_ref:DocId,expected_text:Text,style:Annotated[str,Field(min_length=1,max_length=255)],request_id:DocId,track_changes:bool=True) -> dict:
-        """Apply an existing localized Word style to an exact range. Paragraph styles affect containing paragraphs."""
+    async def word_apply_style(document_id:DocId,target_ref:DocId,style:Annotated[str,Field(min_length=1,max_length=255)],request_id:DocId,expected_text:Text|None=None,track_changes:bool=True) -> dict:
+        """Apply an existing localized Word style to a freshly read exact range. Omit expected_text: the server validates its original read snapshot. Paragraph styles affect containing paragraphs. Reread after each write."""
         return await invoke("modify_range",document_id=document_id,target_ref=target_ref,expected_text=expected_text,operation="apply_style",values={"style":style},request_id=request_id,track_changes=track_changes)
 
     @server.tool(annotations=write)
-    async def word_set_format(document_id:DocId,target_ref:DocId,expected_text:Text,request_id:DocId,bold:bool|None=None,italic:bool|None=None,font_size:Annotated[float,Field(ge=1,le=1638)]|None=None,font_name:Annotated[str,Field(min_length=1,max_length=100)]|None=None,alignment:Literal["left","center","right","justify"]|None=None,track_changes:bool=True) -> dict:
-        """Set explicit font/paragraph properties. Omitted properties stay unchanged. Alignment affects containing paragraphs."""
+    async def word_set_format(document_id:DocId,target_ref:DocId,request_id:DocId,expected_text:Text|None=None,bold:bool|None=None,italic:bool|None=None,font_size:Annotated[float,Field(ge=1,le=1638)]|None=None,font_name:Annotated[str,Field(min_length=1,max_length=100)]|None=None,alignment:Literal["left","center","right","justify"]|None=None,track_changes:bool=True) -> dict:
+        """Set explicit font/paragraph properties on the exact freshly read range. Omit expected_text: the server validates its original snapshot including CR and cell markers. Read only the desired heading, not adjacent body text. Reread after each write. Font name sets Latin and East Asian fonts. Font sizes are points (二号=22, 三号=16, 四号=14). Omitted properties stay unchanged. Alignment affects containing paragraphs."""
         values={"bold":bold,"italic":italic,"font_size":font_size,"font_name":font_name,"alignment":alignment}
         if all(value is None for value in values.values()):
             raise ToolError('至少提供一种格式属性。')
@@ -159,14 +159,14 @@ def create_server(worker=None):
         return await invoke('read_page_layout',document_id=document_id)
 
     @server.tool(annotations=write)
-    async def word_set_page_margins(document_id:DocId,section_ref:DocId,request_id:DocId,top_cm:Annotated[float,Field(ge=0,le=30)]|None=None,bottom_cm:Annotated[float,Field(ge=0,le=30)]|None=None,left_cm:Annotated[float,Field(ge=0,le=30)]|None=None,right_cm:Annotated[float,Field(ge=0,le=30)]|None=None) -> dict:
+    async def word_set_page_margins(document_id:DocId,section_ref:DocId,request_id:DocId,top_cm:Annotated[float,Field(ge=0,le=30)]|None=None,bottom_cm:Annotated[float,Field(ge=0,le=30)]|None=None,left_cm:Annotated[float,Field(ge=0,le=30)]|None=None,right_cm:Annotated[float,Field(ge=0,le=30)]|None=None,track_changes:bool=False) -> dict:
         """Set margins of one previously read section in centimeters. Omitted margins stay unchanged. Repeat read/change for other sections. Does not save."""
-        return await invoke('set_page_margins',document_id=document_id,section_ref=section_ref,request_id=request_id,top_cm=top_cm,bottom_cm=bottom_cm,left_cm=left_cm,right_cm=right_cm)
+        return await invoke('set_page_margins',document_id=document_id,section_ref=section_ref,request_id=request_id,top_cm=top_cm,bottom_cm=bottom_cm,left_cm=left_cm,right_cm=right_cm,track_changes=track_changes)
 
     @server.tool(annotations=write)
-    async def word_set_paragraph_spacing(document_id:DocId,target_ref:DocId,request_id:DocId,rule:Literal['single','one_and_half','double','at_least','exactly','multiple'],expected_text:Text|None=None,value:Annotated[float,Field(gt=0,le=1000)]|None=None,before_pt:Annotated[float,Field(ge=0,le=1584)]|None=None,after_pt:Annotated[float,Field(ge=0,le=1584)]|None=None) -> dict:
+    async def word_set_paragraph_spacing(document_id:DocId,target_ref:DocId,request_id:DocId,rule:Literal['single','one_and_half','double','at_least','exactly','multiple'],expected_text:Text|None=None,value:Annotated[float,Field(gt=0,le=1000)]|None=None,before_pt:Annotated[float,Field(ge=0,le=1584)]|None=None,after_pt:Annotated[float,Field(ge=0,le=1584)]|None=None,track_changes:bool=True) -> dict:
         """Set spacing for ALL paragraphs containing the exact read range, not the section following a heading match. First read the FULL intended range using word_read_content(start, max_chars=end-start), then pass its target_ref. Omit expected_text: the server checks the original read snapshot for changes. For >20000 positions, read and format successive chunks, rereading after each write. exactly/at_least value is points; multiple value is line multiplier; double/single/one_and_half omit value. before_pt/after_pt are points. Returns actual spacing and affected range. Undoable, no save."""
-        return await invoke('set_paragraph_spacing',document_id=document_id,target_ref=target_ref,expected_text=expected_text,request_id=request_id,rule=rule,value=value,before_pt=before_pt,after_pt=after_pt)
+        return await invoke('set_paragraph_spacing',document_id=document_id,target_ref=target_ref,expected_text=expected_text,request_id=request_id,rule=rule,value=value,before_pt=before_pt,after_pt=after_pt,track_changes=track_changes)
 
     @server.tool(annotations=read)
     async def word_read_header_footer(document_id:DocId,section_index:Annotated[int,Field(ge=1)]=1,kind:Literal['header','footer']='header',variant:Literal['primary','first_page','even_pages']='primary') -> dict:

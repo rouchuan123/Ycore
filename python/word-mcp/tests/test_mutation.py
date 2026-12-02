@@ -13,6 +13,7 @@ def test_cleanup_releases_mutex_and_ends_record_when_tracking_restore_fails(monk
     monkeypatch.setitem(sys.modules,'win32event',event)
     monkeypatch.setitem(sys.modules,'win32api',SimpleNamespace(CloseHandle=lambda handle:calls.append('close')))
     class Doc:
+        TrackFormatting=False
         ReadOnly=False
         ProtectionType=-1
         fail=False
