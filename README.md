@@ -43,7 +43,7 @@ python -m pip install ./python/word-mcp
 python -m ycore_word_mcp
 ```
 
-入口使用 stdio 协议，由 MCP 客户端启动。见 [独立包说明](python/word-mcp/README.md) 和 [外部客户端接入](docs/external-mcp-clients.md)。
+入口使用 stdio 协议，由 MCP 客户端启动。见 [独立包说明](python/word-mcp/README.md) 和 [外部客户端接入](docs/architecture.md#外部客户端接入)。
 
 ## 开发验证
 
@@ -64,6 +64,8 @@ $env:YCORE_TEST_WORD='1'
 | workflows | 文档业务规则 |
 | scripts | 安装、启动与验证 |
 
-[使用说明](docs/local-workbench.md) · [架构](docs/architecture.md) · [验收进度](docs/rebuild-progress.md)
+[使用与恢复](docs/architecture.md#使用与恢复) · [项目架构](docs/architecture.md) · [验证与能力边界](docs/architecture.md#验证与能力边界)
 
-首版不包含 Web 内嵌 Office、Linux 云端多用户、旧不可变版本库或逐页视觉发布门。正文读取不包含页眉脚注和全部嵌入对象。首版重构已完成，具体证据和测试边界见 [验收记录](docs/acceptance.md)。
+长文档上下文改造新增统计、结构读取、批量格式、按需检索及正文覆盖台账。阶段开关、存储位置和接口见 [长上下文管理](docs/architecture.md#长上下文管理)。
+
+当前不包含 Web 内嵌 Office、Linux 云端多用户、旧不可变版本库或逐页视觉发布门。正文读取不包含页眉脚注和全部嵌入对象。测试覆盖与兼容性限制见 [验证与能力边界](docs/architecture.md#验证与能力边界)。

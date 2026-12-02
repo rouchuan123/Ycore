@@ -3,13 +3,15 @@ import {Store, type SessionRecord, type Settings} from './store.js';
 import {Run} from './runs.js';
 import type {ModelConfiguration} from './model-config.js';
 import {cleanSessionTitle} from './session-title.js';
+import {ContextStore} from './context-store.js';
+import {contextFlags} from './long-context.js';
 
 export interface AgentRuntime {
   modelConfiguration?:ModelConfiguration;
   execute(session:SessionRecord,text:string,run:Run):Promise<void>;
   configure(settings:Settings,apiKey?:string):Promise<void>;
   close():Promise<void>;
-  summarizeTitle?(session:SessionRecord,signal:AbortSignal):Promise<string|undefined>;
+  summarizeTitle?(session:SessionRecord,signal:AbortSignal,run?:Run):Promise<string|undefined>;
 }
 export interface Documents {
   data(name:string,args?:Record<string,unknown>):Promise<unknown>;
@@ -18,6 +20,8 @@ export interface Documents {
 
 export async function createApp(store:Store,word:Documents,agent:AgentRuntime){
   await store.init();
+  const contextStore=new ContextStore(store.root);
+  await contextStore.recover();
   // MCP ids are process-local. Never guess a new document from a stale name or path.
   for(const previous of await store.list()){
     let changed=false;
@@ -30,6 +34,7 @@ export async function createApp(store:Store,word:Documents,agent:AgentRuntime){
   }
   const app=Fastify({logger:false,bodyLimit:256*1024});
   const runs=new Map<string,Run>();
+  app.get('/api/health',async()=>({ok:true,context:contextFlags()}));
   const active=new Map<string,string>();
   const tasks=new Set<Promise<void>>();
   const editing=new Set<string>();
@@ -52,6 +57,14 @@ export async function createApp(store:Store,word:Documents,agent:AgentRuntime){
   };
   const idle=(id:string)=>{if(active.has(id)||editing.has(id))throw new Error('会话正在执行或更新，请稍后重试')};
   const getRun=(id:string)=>{const run=runs.get(id);if(!run)throw new Error('任务不存在');return run};
+  app.get<{Params:{id:string}}>('/api/runs/:id/metrics',async request=>runs.get(request.params.id)?.metrics??contextStore.findMetrics(request.params.id));
+  app.get<{Params:{id:string}}>('/api/sessions/:id/context-state',async request=>{
+    const s=await store.get(request.params.id);if(!s.lastRun)return {metrics:null,task:null};
+    const metrics=await contextStore.read(s.id,s.lastRun.id,'metrics').catch(()=>null);
+    const task=await contextStore.read(s.id,s.lastRun.id,'task').catch(()=>null);
+    const coverage=await contextStore.read(s.id,s.lastRun.id,'coverage').catch(()=>null);
+    return {metrics,task:task?{...task,coverage}:null};
+  });
   const models=()=>{if(!agent.modelConfiguration)throw new Error('模型配置服务不可用');return agent.modelConfiguration};
   const configurationBusy=()=>configuring||!!agent.modelConfiguration?.busy;
   const updateModels=async<T>(operation:()=>Promise<T>)=>{
@@ -148,7 +161,7 @@ export async function createApp(store:Store,word:Documents,agent:AgentRuntime){
         await agent.execute(s,text,run);
         if(!run.controller.signal.aborted&&agent.summarizeTitle){
           try{
-            const title=await agent.summarizeTitle(s,run.controller.signal);
+            const title=await agent.summarizeTitle(s,run.controller.signal,run);
             if(title&&!run.controller.signal.aborted)s.title=cleanSessionTitle(title)||s.title;
           }catch{/* Title generation must never turn a successful document operation into a failure. */}
         }
@@ -160,7 +173,7 @@ export async function createApp(store:Store,word:Documents,agent:AgentRuntime){
         s.lastRun={id:run.id,status:run.controller.signal.aborted?'stopped':'failed',error:message};
         try{await store.save(s)}catch{/* Preserve the execution failure if storage also failed. */}
         run.finish(run.controller.signal.aborted?'run.stopped':'run.failed',message);
-      }finally{active.delete(id)}
+      }finally{await contextStore.write(id,run.id,'metrics',run.metrics).catch(()=>{});active.delete(id)}
     })();
     tasks.add(task);void task.finally(()=>tasks.delete(task));
     // Bound retained task histories; active tasks are never evicted.

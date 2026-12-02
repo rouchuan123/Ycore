@@ -12,6 +12,7 @@ async def test_independent_stdio_client_reads_and_edits_unsaved_word():
     from uuid import uuid4
     import pythoncom
     import win32com.client
+    import win32process
     from mcp import Client, StdioServerParameters
 
     pythoncom.CoInitialize()
@@ -28,8 +29,11 @@ async def test_independent_stdio_client_reads_and_edits_unsaved_word():
                 assert not result.is_error, result.content
                 return result.structured_content or json.loads(result.content[0].text)
             documents = (await call("word_list_documents"))["documents"]
+            own_pid = str(win32process.GetWindowThreadProcessId(int(doc.Windows.Item(1).Hwnd))[1])
             own = None
             for row in documents:
+                if row['instance_id'] != own_pid:
+                    continue
                 body = await call("word_read_content",{"document_id":row["document_id"]})
                 if marker in body["text"]:
                     own = row

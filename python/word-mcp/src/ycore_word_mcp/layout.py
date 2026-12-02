@@ -81,6 +81,8 @@ class LayoutTools:
                 try:
                     details = execute() or {}
                 except Exception as error:
+                    if isinstance(error, WordError) and error.code == 'PARTIAL_APPLY':
+                        raise
                     raise WordError('PARTIAL_APPLY', '排版操作可能部分执行，请检查 Word 或撤销，勿自动重试。') from error
         result = {'ok': True, 'document_id': document_id, 'operation_id': request_id,
                   'execution_status': 'applied', 'undo_group_created': True,

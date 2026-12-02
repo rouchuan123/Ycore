@@ -1,6 +1,7 @@
 import {mkdir, readFile, rename, writeFile, rm} from 'node:fs/promises';
 import {join,resolve,relative,isAbsolute} from 'node:path';
 import {randomUUID} from 'node:crypto';
+import {ContextStore} from './context-store.js';
 
 export type ChatMessage={role:'user'|'assistant';content:string};
 export type SessionRecord={id:string;title:string;editMode?:'review'|'direct';fullAccess?:boolean;documentId?:string;documentName?:string;documentPath?:string|null;piPath?:string;messages:ChatMessage[];updatedAt:string;lastRun?:{id:string;status:'running'|'completed'|'failed'|'stopped'|'interrupted';error?:string}};
@@ -27,5 +28,6 @@ export class Store {
       if(local&&!isAbsolute(local)&&local!=='..'&&!local.startsWith('..\\')&&!local.startsWith('../'))await rm(target,{force:true});
     }
     await this.replace('sessions.json',all.filter(s=>s.id!==id));
+    await new ContextStore(this.root).delete(id);
   })}
 }
