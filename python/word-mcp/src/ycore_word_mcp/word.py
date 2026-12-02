@@ -79,13 +79,16 @@ class WordBackend(LayoutTools):
             raise WordError("WORD_NOT_RUNNING", "请先打开 Microsoft Word 文档。")
         current = {}
         for app in apps:
-            for i in range(1, int(app.Documents.Count) + 1):
-                doc = app.Documents.Item(i)
-                identity = self.identity(doc)
-                key = next((k for k, v in self.documents.items() if v[0] == identity), None)
-                current[key or "doc_" + uuid4().hex] = (identity, doc)
-            if int(app.ProtectedViewWindows.Count):
-                warnings.append("PROTECTED_VIEW_DOCUMENTS_OMITTED")
+            try:
+                for i in range(1, int(app.Documents.Count) + 1):
+                    doc = app.Documents.Item(i)
+                    identity = self.identity(doc)
+                    key = next((k for k, v in self.documents.items() if v[0] == identity), None)
+                    current[key or "doc_" + uuid4().hex] = (identity, doc)
+                if int(app.ProtectedViewWindows.Count):
+                    warnings.append("PROTECTED_VIEW_DOCUMENTS_OMITTED")
+            except (AttributeError, self.com.com_error):
+                warnings.append("WORD_INSTANCE_DISCONNECTED")
         self.documents = current
         self.targets = {k:v for k,v in self.targets.items() if v["document_id"] in current}
         return warnings
@@ -104,6 +107,7 @@ class WordBackend(LayoutTools):
                 "saved": bool(doc.Saved), "read_only": bool(doc.ReadOnly),
                 "active_in_instance": self.identity(doc.Application.ActiveDocument) == self.identity(doc),
                 "instance_id": str(instance_id), "track_revisions": bool(doc.TrackRevisions),
+                "visible": bool(doc.Application.Visible), "track_formatting": bool(doc.TrackFormatting),
                 "protection_type": int(doc.ProtectionType)}
 
     def list_documents(self):
@@ -179,6 +183,7 @@ class WordBackend(LayoutTools):
         recording = False
         previous_doc = None
         previous_tracking = None
+        previous_formatting = None
         body_failed = False
         try:
             app = doc.Application
@@ -198,6 +203,9 @@ class WordBackend(LayoutTools):
             recording = True
             previous_tracking = bool(doc.TrackRevisions)
             doc.TrackRevisions = bool(track_changes)
+            if track_changes:
+                previous_formatting = bool(doc.TrackFormatting)
+                doc.TrackFormatting = True
             yield
         except BaseException:
             body_failed = True
@@ -212,6 +220,8 @@ class WordBackend(LayoutTools):
             try:
                 if previous_tracking is not None:
                     cleanup(lambda: setattr(doc,"TrackRevisions",previous_tracking))
+                if previous_formatting is not None:
+                    cleanup(lambda: setattr(doc,"TrackFormatting",previous_formatting))
                 if recording:
                     cleanup(record.EndCustomRecord)
                 if previous_doc is not None:
@@ -352,6 +362,8 @@ class WordBackend(LayoutTools):
         return result
 
     def modify_range(self, document_id, target_ref, expected_text, operation, values, request_id, track_changes=True):
+        if operation in {'set_format', 'apply_style'}:
+            return self.format_range(document_id, target_ref, expected_text, operation, values, request_id, track_changes)
         import json
         fingerprint = hashlib.sha256(json.dumps([document_id,target_ref,expected_text,operation,values,track_changes],sort_keys=True,ensure_ascii=False).encode()).hexdigest()
         previous = self.operations.get(request_id)

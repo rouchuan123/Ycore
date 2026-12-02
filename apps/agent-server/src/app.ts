@@ -2,12 +2,14 @@ import Fastify from 'fastify';
 import {Store, type SessionRecord, type Settings} from './store.js';
 import {Run} from './runs.js';
 import type {ModelConfiguration} from './model-config.js';
+import {cleanSessionTitle} from './session-title.js';
 
 export interface AgentRuntime {
   modelConfiguration?:ModelConfiguration;
   execute(session:SessionRecord,text:string,run:Run):Promise<void>;
   configure(settings:Settings,apiKey?:string):Promise<void>;
   close():Promise<void>;
+  summarizeTitle?(session:SessionRecord,signal:AbortSignal):Promise<string|undefined>;
 }
 export interface Documents {
   data(name:string,args?:Record<string,unknown>):Promise<unknown>;
@@ -84,6 +86,14 @@ export async function createApp(store:Store,word:Documents,agent:AgentRuntime){
   app.get('/api/sessions',async()=>({sessions:await store.list()}));
   app.post('/api/sessions',async()=>store.create());
   app.get<{Params:{id:string}}>('/api/sessions/:id',async request=>session(request.params.id));
+  app.delete<{Params:{id:string}}>('/api/sessions/:id',async request=>{
+    const id=request.params.id;idle(id);editing.add(id);
+    try{
+      await store.delete(id);
+      for(const [key,run] of runs)if(run.sessionId===id)runs.delete(key);
+      return {ok:true};
+    }finally{editing.delete(id)}
+  });
   app.get('/api/documents',async()=>word.data('word_list_documents'));
   app.get<{Params:{id:string};Querystring:{view?:'selection'|'body'|'checks'}}>('/api/sessions/:id/document-context',{
     schema:{querystring:{type:'object',additionalProperties:false,properties:{view:{type:'string',enum:['selection','body','checks']}}}},
@@ -117,21 +127,31 @@ export async function createApp(store:Store,word:Documents,agent:AgentRuntime){
       await store.write('settings.json',settings);return {ok:true};
     });
   });
-  app.post<{Params:{id:string};Body:{text:string}}>('/api/sessions/:id/messages',{
-    schema:{body:{type:'object',required:['text'],additionalProperties:false,properties:{text:{type:'string',minLength:1,maxLength:100000}}}},
+  app.post<{Params:{id:string};Body:{text:string;editMode?:'review'|'direct';fullAccess?:boolean}}>('/api/sessions/:id/messages',{
+    schema:{body:{type:'object',required:['text'],additionalProperties:false,properties:{text:{type:'string',minLength:1,maxLength:100000},editMode:{type:'string',enum:['review','direct']},fullAccess:{type:'boolean'}}}},
   },async request=>{
     if(configurationBusy())throw new Error('模型设置或登录正在进行，请稍后重试');
-    const id=request.params.id;idle(id);const s=await store.get(id);idle(id);
+    const id=request.params.id;idle(id);editing.add(id);
+    let s:SessionRecord;
+    try{s=await store.get(id)}finally{editing.delete(id)}
     if(configurationBusy())throw new Error('模型设置或登录正在进行，请稍后重试');
     const text=request.body.text.trim();if(!text)throw new Error('请输入消息');
     const run=new Run(id);runs.set(run.id,run);active.set(id,run.id);
     const task=(async()=>{
       try{
+        s.editMode=request.body.editMode??s.editMode??'review';
+        s.fullAccess=request.body.fullAccess===true;
         s.messages.push({role:'user',content:text});
         s.lastRun={id:run.id,status:'running'};
-        if(s.messages.length===1)s.title=text.slice(0,40);
+        if(s.messages.length===1)s.title=cleanSessionTitle(text)||'新的文档会话';
         await store.save(s);run.emit('run.started');
         await agent.execute(s,text,run);
+        if(!run.controller.signal.aborted&&agent.summarizeTitle){
+          try{
+            const title=await agent.summarizeTitle(s,run.controller.signal);
+            if(title&&!run.controller.signal.aborted)s.title=cleanSessionTitle(title)||s.title;
+          }catch{/* Title generation must never turn a successful document operation into a failure. */}
+        }
         s.lastRun={id:run.id,status:run.controller.signal.aborted?'stopped':'completed'};
         await store.save(s);
         run.finish(run.controller.signal.aborted?'run.stopped':'run.completed');

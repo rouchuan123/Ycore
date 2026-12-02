@@ -1,9 +1,9 @@
-import {mkdir, readFile, rename, writeFile} from 'node:fs/promises';
-import {join} from 'node:path';
+import {mkdir, readFile, rename, writeFile, rm} from 'node:fs/promises';
+import {join,resolve,relative,isAbsolute} from 'node:path';
 import {randomUUID} from 'node:crypto';
 
 export type ChatMessage={role:'user'|'assistant';content:string};
-export type SessionRecord={id:string;title:string;documentId?:string;documentName?:string;documentPath?:string|null;piPath?:string;messages:ChatMessage[];updatedAt:string;lastRun?:{id:string;status:'running'|'completed'|'failed'|'stopped'|'interrupted';error?:string}};
+export type SessionRecord={id:string;title:string;editMode?:'review'|'direct';fullAccess?:boolean;documentId?:string;documentName?:string;documentPath?:string|null;piPath?:string;messages:ChatMessage[];updatedAt:string;lastRun?:{id:string;status:'running'|'completed'|'failed'|'stopped'|'interrupted';error?:string}};
 export type Settings={provider:string;model:string;baseUrl?:string;mode?:'catalog'|'custom';api?:'openai-completions'|'openai-responses'|'anthropic-messages';contextWindow?:number;maxTokens?:number};
 export class Store {
   private writes:Promise<unknown>=Promise.resolve();
@@ -19,4 +19,13 @@ export class Store {
   async create(){const s:SessionRecord={id:randomUUID(),title:'新的文档会话',messages:[],updatedAt:new Date().toISOString()};await this.save(s);return s}
   async save(s:SessionRecord){const snapshot=structuredClone(s);snapshot.updatedAt=new Date().toISOString();await this.enqueue(async()=>{const all=await this.list();await this.replace('sessions.json',[snapshot,...all.filter(x=>x.id!==snapshot.id)])});s.updatedAt=snapshot.updatedAt}
   async settings(){return this.read<Settings>('settings.json',{provider:'',model:''})}
+  async delete(id:string){await this.enqueue(async()=>{
+    const all=await this.list(),record=all.find(s=>s.id===id);
+    if(!record)throw new Error('会话不存在');
+    if(record.piPath){
+      const base=resolve(this.root,'pi-sessions'),target=resolve(record.piPath),local=relative(base,target);
+      if(local&&!isAbsolute(local)&&local!=='..'&&!local.startsWith('..\\')&&!local.startsWith('../'))await rm(target,{force:true});
+    }
+    await this.replace('sessions.json',all.filter(s=>s.id!==id));
+  })}
 }

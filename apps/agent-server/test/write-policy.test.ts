@@ -3,6 +3,16 @@ import assert from 'node:assert/strict';
 import {WritePolicy,confirmedNotApplied} from '../src/write-policy.js';
 import {Run} from '../src/runs.js';
 
+test('full access skips approval but preserves failure and cancellation gates',async()=>{
+  const policy=new WritePolicy(),run=new Run('s');
+  await policy.authorize(run,'word_set_format',{},true);
+  assert.equal(run.events.some(e=>e.type==='approval.requested'),false);
+  assert.equal(run.events[0].type,'approval.auto-approved');
+  policy.fail();await assert.rejects(policy.authorize(run,'word_set_format',{},true),/禁止继续写入/);
+  const stopped=new Run('s');stopped.stop();
+  await assert.rejects(new WritePolicy().authorize(stopped,'word_set_format',{},true));
+});
+
 test('only structured pre-write failures allow recovery, including MCP error prefix',()=>{
   const error={ok:false,error:{code:'STALE_TARGET',execution_status:'not_applied'}};
   assert.equal(confirmedNotApplied([{text:JSON.stringify(error)}]),true);

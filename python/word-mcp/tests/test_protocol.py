@@ -48,6 +48,10 @@ async def test_tools_validation_errors_and_lifecycle():
         spacing={'document_id':'doc_test','target_ref':'ref','request_id':'spacing','rule':'double'}
         assert not (await client.call_tool('word_set_paragraph_spacing',spacing)).is_error
         assert worker.calls[-1][1]['expected_text'] is None
+        for name, args in [('word_set_format',{'font_name':'黑体','font_size':22}),('word_apply_style',{'style':'标题 1'})]:
+            result=await client.call_tool(name,{'document_id':'doc_test','target_ref':'ref','request_id':'format',**args})
+            assert not result.is_error
+            assert worker.calls[-1][1]['expected_text'] is None
         failed=await client.call_tool('word_set_paragraph_spacing',{**spacing,'document_id':'stale'})
         assert failed.is_error
         assert 'not_applied' in failed.content[0].text

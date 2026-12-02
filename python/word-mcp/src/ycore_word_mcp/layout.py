@@ -12,6 +12,35 @@ def digest(value):
 
 
 class LayoutTools:
+    def format_range(self, document_id, target_ref, expected_text, operation, values, request_id, track_changes=True):
+        def prepare(doc):
+            entry = self.targets.get(target_ref)
+            original = entry['text'] if entry and expected_text is None else expected_text
+            rng = self.target(document_id, target_ref, original)
+            style = None
+            if operation == 'apply_style':
+                try:
+                    style = doc.Styles.Item(values['style'])
+                except Exception as error:
+                    raise WordError('STYLE_NOT_FOUND', '样式不存在，请先查询实际样式名称。') from error
+            def execute():
+                if operation == 'apply_style':
+                    rng.Style = style
+                else:
+                    for key, attribute in {'bold':'Bold','italic':'Italic','font_size':'Size','font_name':'Name'}.items():
+                        if values.get(key) is not None:
+                            setattr(rng.Font, attribute, values[key])
+                    if values.get('font_name') is not None:
+                        rng.Font.NameFarEast = values['font_name']
+                    if values.get('alignment') is not None:
+                        rng.ParagraphFormat.Alignment = {'left':0,'center':1,'right':2,'justify':3}[values['alignment']]
+                return {'start':int(rng.Start),'end':int(rng.End),'tracked':track_changes,
+                        'font_name':str(rng.Font.Name),'font_name_far_east':str(rng.Font.NameFarEast),
+                        'font_size':float(rng.Font.Size)}
+            return execute
+        return self.layout_write(document_id, operation, request_id,
+                                 [target_ref, expected_text, values], prepare, track_changes)
+
     def remember_layout(self, document_id, kind, obj, state):
         if len(self.layout_refs) >= 300:
             self.layout_refs.pop(next(iter(self.layout_refs)))
@@ -97,9 +126,11 @@ class LayoutTools:
                              'section_ref': self.remember_layout(document_id, 'section', section, state)})
         return {'ok': True, 'document_id': document_id, 'sections': sections}
 
-    def set_page_margins(self, document_id, section_ref, request_id, **margins):
+    def set_page_margins(self, document_id, section_ref, request_id, track_changes=False, **margins):
         values = {k: v for k, v in margins.items() if v is not None}
         def prepare(doc):
+            if track_changes:
+                raise WordError('UNSUPPORTED_REVIEW', '页边距暂不支持可拒绝还原的修订，请使用直接修改模式。')
             section = self.layout_target(document_id, section_ref, 'section', self.section_state)
             p = section.PageSetup
             mapping = {'top_cm': 'TopMargin', 'bottom_cm': 'BottomMargin', 'left_cm': 'LeftMargin', 'right_cm': 'RightMargin'}
@@ -112,9 +143,9 @@ class LayoutTools:
                 for k, v in values.items():
                     setattr(p, mapping[k], v * 72 / 2.54)
             return execute
-        return self.layout_write(document_id, 'page margins', request_id, [section_ref, values], prepare)
+        return self.layout_write(document_id, 'page margins', request_id, [section_ref, values], prepare, track_changes)
 
-    def set_paragraph_spacing(self, document_id, target_ref, expected_text=None, request_id=None, rule=None, value=None, before_pt=None, after_pt=None):
+    def set_paragraph_spacing(self, document_id, target_ref, expected_text=None, request_id=None, rule=None, value=None, before_pt=None, after_pt=None, track_changes=True):
         def prepare(doc):
             # Formatting preserves text: validate the server-held read snapshot without
             # requiring the model to reproduce CR, cell markers or long paragraphs.
@@ -144,7 +175,7 @@ class LayoutTools:
                         'line_spacing_rule': int(fmt.LineSpacingRule),
                         'line_spacing_pt': float(fmt.LineSpacing)}
             return execute
-        return self.layout_write(document_id, 'paragraph spacing', request_id, [target_ref, expected_text, rule, value, before_pt, after_pt], prepare)
+        return self.layout_write(document_id, 'paragraph spacing', request_id, [target_ref, expected_text, rule, value, before_pt, after_pt], prepare, track_changes)
 
     def header_object(self, doc, section_index, kind, variant):
         if not 1 <= section_index <= int(doc.Sections.Count) or kind not in {'header', 'footer'} or variant not in {'primary', 'first_page', 'even_pages'}:

@@ -11,9 +11,13 @@ export function confirmedNotApplied(content:Array<{text:string}>):boolean{
 export class WritePolicy {
   private reason?:string;
   private pending=new Set<Promise<unknown>>();
-  async authorize(run:Run,name:string,args:Record<string,unknown>){
+  async authorize(run:Run,name:string,args:Record<string,unknown>,fullAccess=false){
     if(this.reason)throw new Error(this.reason);
     run.controller.signal.throwIfAborted();
+    if(fullAccess){
+      run.emit('approval.auto-approved',{name,arguments:args});
+      return;
+    }
     if(!await run.approve(name,args)){
       this.reason='用户拒绝或取消了修改，本轮不再允许写入；如需修改请等待新的用户请求';
       throw new Error(this.reason);

@@ -21,9 +21,11 @@ test('document binding excludes messages until persisted; shutdown declines appr
     await entered;
     const rejected=await app.inject({method:'POST',url:`/api/sessions/${session.id}/messages`,headers,payload:{text:'work'}});
     assert.equal(rejected.statusCode,400);
+    assert.equal((await app.inject({method:'DELETE',url:`/api/sessions/${session.id}`,headers})).statusCode,400);
     releaseInfo();assert.equal((await binding).statusCode,200);
     await app.inject({method:'POST',url:`/api/sessions/${session.id}/messages`,headers,payload:{text:'work'}});
     await waiting;
+    assert.equal((await app.inject({method:'DELETE',url:`/api/sessions/${session.id}`,headers})).statusCode,400);
     await app.close();assert.equal(approved,false);
   }finally{releaseInfo();await app.close();await rm(root,{recursive:true,force:true})}
 });
