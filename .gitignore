@@ -46,12 +46,11 @@ htmlcov/
 Thumbs.db
 .claude/
 
-# 历史本地笔记与个人资料；当前项目 docs 文档正常跟踪
-/docs/superpowers/
-/docs/interview-notes.md
-/docs/rag-learning-guide.md
-/docs/面试/
-/docs/开发规则.md
+# docs 白名单：仅跟踪架构文档及图片目录，其余内容仅保留本地
+/docs/*
+!/docs/architecture.md
+!/docs/images/
+!/docs/images/**
 
 # Local git worktrees
 /.worktrees/

@@ -40,6 +40,8 @@ def create_server(worker=None):
             return await worker.call(method,**kwargs)
         except WordError as error:
             details = {"code":error.code,"message":str(error)}
+            if hasattr(error, 'results'):
+                details['results'] = error.results
             if getattr(error, 'execution_status', None) == 'not_applied':
                 details['execution_status'] = 'not_applied'
             raise ToolError(json.dumps({"ok":False,"error":details},ensure_ascii=False)) from error
@@ -60,9 +62,42 @@ def create_server(worker=None):
         return await invoke("get_selection",document_id=document_id,max_chars=max_chars)
 
     @server.tool(annotations=read)
-    async def word_read_content(document_id:DocId,start:Position=0,max_chars:Limit=10000) -> dict:
+    async def word_read_content(document_id:DocId,start:Position=0,max_chars:Limit=10000,view:Literal['full','text','format']='full') -> dict:
         """Read live body text and paragraph boundaries/styles/spacing (rule 0=single, 1=1.5, 2=double, 3=at_least, 4=exactly, 5=multiple). Use returned paragraph start/end to select formatting ranges; never count characters yourself. Follow next_start to paginate. Preserves Word CR and table-cell markers."""
-        return await invoke("read_content",document_id=document_id,start=start,max_chars=max_chars)
+        result = await invoke("read_content",document_id=document_id,start=start,max_chars=max_chars)
+        if view == 'format': result.pop('text',None)
+        if view == 'text': result.pop('paragraphs',None)
+        return result
+
+    @server.tool(annotations=read)
+    async def word_read_structure(document_id:DocId,start_paragraph:Annotated[int,Field(ge=1)]=1,limit:Annotated[int,Field(ge=1,le=100)]=100,session_key:DocId|None=None) -> dict:
+        """Read paginated structure with short previews, not full body. Resolve each paragraph's format_id in formats and section_id in section_paths (deduplicated properties). Candidates are not confirmed headings. Follow next_start. Main body only."""
+        return await invoke('read_structure',document_id=document_id,start_paragraph=start_paragraph,limit=limit,session_key=session_key)
+
+    @server.tool(annotations=read)
+    async def word_search_content(document_id:DocId,query:Annotated[str,Field(min_length=1,max_length=2000)],offset:Annotated[int,Field(ge=0)]=0,limit:Annotated[int,Field(ge=1,le=30)]=8,exact:bool=False,section_path:list[str]|None=None,style:str|None=None,session_key:DocId|None=None) -> dict:
+        """Search live paragraphs with local Chinese bigram BM25 or exact matching. Results are not a complete review. No match does not prove absence. Read targets again before edits."""
+        return await invoke('search_content',document_id=document_id,query=query,offset=offset,limit=limit,exact=exact,section_path=section_path,style=style,session_key=session_key)
+
+    @server.tool(annotations=read)
+    async def word_read_section(document_id:DocId,start_paragraph:Annotated[int,Field(ge=1)],max_chars:Limit=10000) -> dict:
+        """Read a heading's section or a plain paragraph. Continue with word_read_content from next_start, bounded by section_end. Main body only."""
+        return await invoke('read_section',document_id=document_id,start_paragraph=start_paragraph,max_chars=max_chars)
+
+    @server.tool(annotations=read)
+    async def word_prepare_format_batch(document_id:DocId,paragraph_indices:Annotated[list[int],Field(min_length=1,max_length=100)],properties:dict,expected_fingerprint:DocId) -> dict:
+        """Prepare 1-100 exact non-table paragraphs for formatting. Read structure first and pass its fingerprint as expected_fingerprint; after any write reread structure. properties: style, font_name, font_size, rule(single/one_and_half/double), before_pt, after_pt. Returns preview and expiring batch_ref; no write."""
+        return await invoke('prepare_format_batch',document_id=document_id,paragraph_indices=paragraph_indices,properties=properties,expected_fingerprint=expected_fingerprint)
+
+    @server.tool(annotations=read)
+    async def word_inspect_format_batch(document_id:DocId,batch_ref:DocId) -> dict:
+        """Validate prepared batch and show all targets for approval. Does not modify Word."""
+        return await invoke('inspect_format_batch',document_id=document_id,batch_ref=batch_ref)
+
+    @server.tool(annotations=write)
+    async def word_apply_format_batch(document_id:DocId,batch_ref:DocId,request_id:DocId,track_changes:bool=True) -> dict:
+        """Apply prepared formatting after validating the entire live snapshot. Style then explicit properties. One undo group per batch, not a transaction. On partial failure stop; never retry. No save."""
+        return await invoke('apply_format_batch',document_id=document_id,batch_ref=batch_ref,request_id=request_id,track_changes=track_changes)
 
     @server.tool(annotations=read)
     async def word_find_text(document_id:DocId,text:Annotated[str,Field(min_length=1,max_length=2000)],match_case:bool=False,limit:Annotated[int,Field(ge=1,le=100)]=30) -> dict:

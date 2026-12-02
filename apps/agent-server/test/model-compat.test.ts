@@ -27,7 +27,9 @@ test('Mistral compatibility is endpoint-scoped and removes replay fields without
   }
 });
 
-test('actual PiRuntime handles Mistral reasoning, tool results and persisted follow-up under a deepseek connection name',async()=>{
+test('actual PiRuntime handles Mistral reasoning, tool results and persisted follow-up under a deepseek connection name',async(t)=>{
+  const oldBudget=process.env.YCORE_CONTEXT_BUDGET;process.env.YCORE_CONTEXT_BUDGET='1';
+  t.after(()=>{if(oldBudget===undefined)delete process.env.YCORE_CONTEXT_BUDGET;else process.env.YCORE_CONTEXT_BUDGET=oldBudget});
   const root=await mkdtemp(join(tmpdir(),'ycore-mistral-history-'));const store=new Store(root);await store.init();
   // Reproduce an existing connection saved before the compatibility fix.
   await store.write('models.json',{providers:{deepseek:{baseUrl:'https://api.mistral.ai/v1',api:'openai-completions',models:[{id:'test-reasoner',reasoning:true,input:['text'],contextWindow:32768,maxTokens:4096,compat:{supportsStore:false,supportsReasoningEffort:false,maxTokensField:'max_tokens'}}]}}});

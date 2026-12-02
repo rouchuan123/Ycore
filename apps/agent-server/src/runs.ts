@@ -1,4 +1,5 @@
 import {randomUUID} from 'node:crypto';
+import {newMetrics,type RunMetrics} from './context-metrics.js';
 
 export type RunEvent={id:number;type:string;data:Record<string,unknown>};
 export type Approval={id:string;name:string;arguments:Record<string,unknown>};
@@ -9,14 +10,15 @@ export class Run {
   readonly id=randomUUID();
   readonly controller=new AbortController();
   readonly sessionId:string;
+  readonly metrics:RunMetrics;
   readonly events:RunEvent[]=[];
   private listeners=new Set<(event:RunEvent)=>void>();
   private pending=new Map<string,PendingApproval>();
   terminal=false;
-  constructor(sessionId:string){this.sessionId=sessionId}
+  constructor(sessionId:string){this.sessionId=sessionId;this.metrics=newMetrics(this.id,sessionId)}
   emit(type:string,data:Record<string,unknown>={}){
     if(this.terminal)return;
-    const event:RunEvent={id:this.events.length+1,type,data:{...data,sessionId:this.sessionId}};
+    const event:RunEvent={id:this.events.length+1,type,data:{...structuredClone(data),sessionId:this.sessionId}};
     this.events.push(event);
     for(const listener of this.listeners){try{listener(event)}catch{/* A disconnected view cannot stop the task. */}}
   }
@@ -46,6 +48,8 @@ export class Run {
   }
   finish(type:'run.completed'|'run.failed'|'run.stopped',error?:string){
     if(this.terminal)return;
+    this.metrics.status=type.slice(4);
+    this.emit('context.metrics',this.metrics as unknown as Record<string,unknown>);
     for(const id of this.pending.keys())this.decide(id,false);
     this.emit(type,error?{error}:{});this.terminal=true;this.listeners.clear();
   }

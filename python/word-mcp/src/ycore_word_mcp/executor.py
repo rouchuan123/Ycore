@@ -29,7 +29,9 @@ class WordExecutor:
             except Full:
                 raise WordError("WORD_BUSY", "操作队列已满。") from None
         try:
-            return await asyncio.wait_for(asyncio.wrap_future(future), self.timeout)
+            context_methods={'read_structure','search_content','read_section','prepare_format_batch','inspect_format_batch','apply_format_batch'}
+            timeout=max(self.timeout,120) if method in context_methods else self.timeout
+            return await asyncio.wait_for(asyncio.wrap_future(future), timeout)
         except TimeoutError:
             raise WordError("EXECUTION_STATE_UNKNOWN", "等待 Word 超时，已开始的操作可能仍在执行。请核对状态，勿重复提交修改。") from None
 

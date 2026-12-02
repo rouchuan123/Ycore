@@ -20,6 +20,8 @@ test('reconnecting replays only events after cursor, including terminal event',(
   run.emit('assistant.delta',{text:' world'});unsubscribe();run.finish('run.completed');
   assert.deepEqual(seen,[2,3]);
   const replay:number[]=[];run.subscribe(3,e=>replay.push(e.id));
-  assert.deepEqual(replay,[4]);
-  run.finish('run.failed');assert.equal(run.events.length,4);
+  assert.deepEqual(replay,[4,5]);
+  assert.equal(run.events[3].type,'context.metrics');
+  assert.equal(run.events[4].type,'run.completed');
+  run.finish('run.failed');assert.equal(run.events.length,5);
 });

@@ -7,9 +7,10 @@ from .errors import WordError, translate_error
 
 
 from .layout import LayoutTools
+from .context_tools import ContextTools
 
 
-class WordBackend(LayoutTools):
+class WordBackend(ContextTools, LayoutTools):
     def __init__(self):
         if sys.platform != "win32":
             raise WordError("UNSUPPORTED_PLATFORM", "需要 Windows 和桌面 Microsoft Word。")
@@ -155,7 +156,7 @@ class WordBackend(LayoutTools):
             if int(pr.Start) >= stop:
                 break
             paragraphs.append({'start':int(pr.Start),'end':int(pr.End),
-                               'style':str(pr.Style.NameLocal),
+                               'style':str(pr.Style.NameLocal) if pr.Style is not None else None,
                                'outline_level':int(paragraph.OutlineLevel),
                                'line_spacing_rule':int(paragraph.Format.LineSpacingRule),
                                'line_spacing_pt':float(paragraph.Format.LineSpacing)})
@@ -211,6 +212,9 @@ class WordBackend(LayoutTools):
             body_failed = True
             raise
         finally:
+            if recording:
+                getattr(self,'format_batches',{}).clear()
+                getattr(self,'context_index_fingerprints',{}).clear()
             cleanup_errors = []
             def cleanup(action):
                 try:
