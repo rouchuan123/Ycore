@@ -1,5 +1,12 @@
 import {Run} from './runs.js';
 
+export function confirmedNotApplied(content:Array<{text:string}>):boolean{
+  return content.some(item=>{try{
+    const data=JSON.parse(item.text.slice(item.text.indexOf('{')));
+    return data.ok===false&&data.error?.execution_status==='not_applied';
+  }catch{return false}});
+}
+
 /** Per-turn gate: a rejection cannot be bypassed by changing the tool or arguments. */
 export class WritePolicy {
   private reason?:string;

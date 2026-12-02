@@ -6,7 +6,10 @@ from uuid import uuid4
 from .errors import WordError, translate_error
 
 
-class WordBackend:
+from .layout import LayoutTools
+
+
+class WordBackend(LayoutTools):
     def __init__(self):
         if sys.platform != "win32":
             raise WordError("UNSUPPORTED_PLATFORM", "需要 Windows 和桌面 Microsoft Word。")
@@ -18,6 +21,7 @@ class WordBackend:
         self.documents = {}
         self.targets = {}
         self.revisions = {}
+        self.layout_refs = {}
         from .journal import OperationJournal
         self.operations = OperationJournal()
 
@@ -28,6 +32,7 @@ class WordBackend:
         self.targets.clear()
         self.revisions.clear()
         self.documents.clear()
+        self.layout_refs.clear()
         self.operations.close()
         self.com.CoUninitialize()
 
@@ -139,7 +144,19 @@ class WordBackend:
         if start < int(doc.Content.Start) or start > end:
             raise WordError("INVALID_RANGE", "正文起点超出范围，请重新读取文档状态。")
         stop = min(end,start+max_chars)
+        rng = doc.Range(start,stop)
+        paragraphs = []
+        for paragraph in rng.Paragraphs:
+            pr = paragraph.Range
+            if int(pr.Start) >= stop:
+                break
+            paragraphs.append({'start':int(pr.Start),'end':int(pr.End),
+                               'style':str(pr.Style.NameLocal),
+                               'outline_level':int(paragraph.OutlineLevel),
+                               'line_spacing_rule':int(paragraph.Format.LineSpacingRule),
+                               'line_spacing_pt':float(paragraph.Format.LineSpacing)})
         return {"ok":True,"document_id":document_id,**self.range_data(document_id,doc.Range(start,stop)),
+                "paragraphs":paragraphs,
                 "body_end":end,"next_start":stop if stop<end else None,"truncated":stop<end,
                 "saved":bool(doc.Saved),"content_source":"live_word"}
 
@@ -250,6 +267,7 @@ class WordBackend:
                               **self.range_data(document_id,rng)})
         return {"ok":True,"document_id":document_id,"table_index":table_index,
                 "cells":cells,"start_row":start_row,"max_rows":max_rows,
+                "table_ref":self.remember_layout(document_id,"table",table,self.table_state(table)),
                 "content_source":"live_word"}
 
     def list_comments(self, document_id, start=1, limit=50):

@@ -1,8 +1,10 @@
 import Fastify from 'fastify';
 import {Store, type SessionRecord, type Settings} from './store.js';
 import {Run} from './runs.js';
+import type {ModelConfiguration} from './model-config.js';
 
 export interface AgentRuntime {
+  modelConfiguration?:ModelConfiguration;
   execute(session:SessionRecord,text:string,run:Run):Promise<void>;
   configure(settings:Settings,apiKey?:string):Promise<void>;
   close():Promise<void>;
@@ -48,6 +50,36 @@ export async function createApp(store:Store,word:Documents,agent:AgentRuntime){
   };
   const idle=(id:string)=>{if(active.has(id)||editing.has(id))throw new Error('会话正在执行或更新，请稍后重试')};
   const getRun=(id:string)=>{const run=runs.get(id);if(!run)throw new Error('任务不存在');return run};
+  const models=()=>{if(!agent.modelConfiguration)throw new Error('模型配置服务不可用');return agent.modelConfiguration};
+  const configurationBusy=()=>configuring||!!agent.modelConfiguration?.busy;
+  const updateModels=async<T>(operation:()=>Promise<T>)=>{
+    if(active.size||configurationBusy())throw new Error('请等待运行中的任务、登录或设置更新结束');
+    configuring=true;try{return await operation()}finally{configuring=false}
+  };
+  const providerSchema={type:'string',minLength:1,maxLength:100};
+  const connectionProperties={provider:providerSchema,model:{type:'string',maxLength:200},apiKey:{type:'string',minLength:1,maxLength:8192},baseUrl:{type:'string',minLength:1,maxLength:2000},mode:{type:'string',enum:['catalog','custom']},api:{type:'string',enum:['openai-completions','openai-responses','anthropic-messages']},contextWindow:{type:'integer',minimum:1024,maximum:10000000},maxTokens:{type:'integer',minimum:1,maximum:1000000}};
+  app.post<{Body:Settings&{apiKey?:string}}>('/api/models/discover',{
+    schema:{body:{type:'object',required:['provider','baseUrl'],additionalProperties:false,properties:connectionProperties}},
+  },async request=>updateModels(()=>models().discover(request.body,request.body.apiKey)));
+  app.post<{Body:Settings&{apiKey?:string}}>('/api/models/test',{
+    schema:{body:{type:'object',required:['provider','mode'],additionalProperties:false,properties:connectionProperties}},
+  },async request=>updateModels(()=>models().testConnection(request.body,request.body.apiKey)));
+  app.get('/api/models',async()=>models().catalog());
+  app.get('/api/auth/login',async()=>models().loginState());
+  app.post<{Body:{provider:string;type:'api_key'|'oauth'}}>('/api/auth/login',{
+    schema:{body:{type:'object',required:['provider','type'],additionalProperties:false,properties:{provider:{type:'string',const:'openai-codex'},type:{type:'string',const:'oauth'}}}},
+  },async request=>updateModels(()=>models().startLogin(request.body.provider,request.body.type)));
+  app.get<{Params:{id:string}}>('/api/auth/login/:id',async request=>models().loginState(request.params.id));
+  app.post<{Params:{id:string};Body:{promptId:string;value:string}}>('/api/auth/login/:id/answer',{
+    schema:{body:{type:'object',required:['promptId','value'],additionalProperties:false,properties:{promptId:{type:'string',maxLength:80},value:{type:'string',minLength:1,maxLength:16384}}}},
+  },async request=>models().answerLogin(request.params.id,request.body.promptId,request.body.value));
+  app.post<{Params:{id:string}}>('/api/auth/login/:id/cancel',async request=>models().cancelLogin(request.params.id));
+  app.post<{Body:{provider:string}}>('/api/auth/logout',{
+    schema:{body:{type:'object',required:['provider'],additionalProperties:false,properties:{provider:providerSchema}}},
+  },async request=>updateModels(async()=>{await models().logout(request.body.provider);return {ok:true}}));
+  app.post<{Body:{provider:string}}>('/api/models/refresh',{
+    schema:{body:{type:'object',required:['provider'],additionalProperties:false,properties:{provider:providerSchema}}},
+  },async request=>updateModels(()=>models().refresh(request.body.provider)));
   app.get('/api/status',async()=>({ready:true,...await store.settings(),platform:process.platform}));
   app.get('/api/sessions',async()=>({sessions:await store.list()}));
   app.post('/api/sessions',async()=>store.create());
@@ -75,22 +107,22 @@ export async function createApp(store:Store,word:Documents,agent:AgentRuntime){
     }finally{editing.delete(id)}
   });
   app.put<{Body:Settings & {apiKey?:string}}>('/api/settings',{
-    schema:{body:{type:'object',required:['provider','model'],additionalProperties:false,properties:{provider:{type:'string',minLength:1,maxLength:100},model:{type:'string',minLength:1,maxLength:200},apiKey:{type:'string',minLength:1,maxLength:8192},baseUrl:{type:'string',minLength:1,maxLength:2000}}}},
+    schema:{body:{type:'object',required:['provider','model'],additionalProperties:false,properties:{provider:providerSchema,model:{type:'string',minLength:1,maxLength:200},apiKey:{type:'string',minLength:1,maxLength:8192},baseUrl:{type:'string',minLength:1,maxLength:2000},mode:{type:'string',enum:['catalog','custom']},api:{type:'string',enum:['openai-completions','openai-responses','anthropic-messages']},contextWindow:{type:'integer',minimum:1024,maximum:10000000},maxTokens:{type:'integer',minimum:1,maximum:1000000}}}},
   },async request=>{
-    if(active.size||configuring)throw new Error('请等待运行中的任务或设置更新结束');
-    configuring=true;
-    try{
-    const {provider,model,apiKey,baseUrl}=request.body;
-    await agent.configure({provider,model,baseUrl},apiKey);
-    await store.write('settings.json',{provider,model,baseUrl});return {ok:true};
-    }finally{configuring=false}
+    return updateModels(async()=>{
+      const {apiKey,...settings}=request.body;
+      delete settings.contextWindow;delete settings.maxTokens;
+      if(settings.mode==='catalog'){delete settings.baseUrl;delete settings.api}
+      await agent.configure(settings,apiKey);
+      await store.write('settings.json',settings);return {ok:true};
+    });
   });
   app.post<{Params:{id:string};Body:{text:string}}>('/api/sessions/:id/messages',{
     schema:{body:{type:'object',required:['text'],additionalProperties:false,properties:{text:{type:'string',minLength:1,maxLength:100000}}}},
   },async request=>{
-    if(configuring)throw new Error('模型设置正在更新，请稍后重试');
+    if(configurationBusy())throw new Error('模型设置或登录正在进行，请稍后重试');
     const id=request.params.id;idle(id);const s=await store.get(id);idle(id);
-    if(configuring)throw new Error('模型设置正在更新，请稍后重试');
+    if(configurationBusy())throw new Error('模型设置或登录正在进行，请稍后重试');
     const text=request.body.text.trim();if(!text)throw new Error('请输入消息');
     const run=new Run(id);runs.set(run.id,run);active.set(id,run.id);
     const task=(async()=>{
