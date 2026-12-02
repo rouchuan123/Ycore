@@ -26,7 +26,7 @@ python -m ycore_word_mcp
 
 不同客户端的配置文件位置与外层结构不同；上例说明启动参数，不代表所有客户端采用同一配置格式。
 
-## 当前工具
+## 当前工具（31 个）
 
 - 文档与正文：`word_list_documents`、`word_get_document_info`、`word_get_selection`、`word_read_content`、`word_find_text`
 - 文本：`word_replace_text`、`word_insert_text`、`word_delete_range`
@@ -58,3 +58,14 @@ python -m pytest -p no:faulthandler -c python/word-mcp/pyproject.toml python/wor
 ```
 
 真实 Word 测试创建自己的临时 Word 实例，验证后只关闭该实例。其余测试不要求运行 Word。若当前 shell 的 USERNAME 环境变量与实际账户不一致，请先修正该变量，以免 pytest 使用其他账户所属的临时目录。
+
+## 排版工具
+
+- 页面：`word_read_page_layout`、`word_set_page_margins`，按节设置厘米单位页边距。
+- 段落：`word_set_paragraph_spacing`，单倍、1.5 倍、双倍、最小值、固定值、多倍及段前段后间距。
+- 页眉页脚：`word_read_header_footer`、`word_set_header_footer`，普通/首页/偶数页，纯文字与对齐。含域或图片时拒绝覆盖；链接后续节需明确允许影响。
+- 图片：`word_insert_image`，本地图片嵌入为行内对象，可指定宽或高，保留纵横比和替代文字。
+- 目录：`word_list_tables_of_contents`、`word_update_table_of_contents`，更新现有自动目录或仅页码。
+- 表格结构：`word_read_table` 额外返回 `table_ref`；`word_edit_table_structure` 增删行列，`word_merge_table_cells` 合并矩形区域。仅支持尚未合并且非嵌套的规则表格，不能删除所有行/列。
+
+新排版工具均按实时对象快照校验再写入，使用持久化请求回执和 Word 撤销组，不自动保存；这些结构/排版变化暂不记录为跟踪修订。执行失败可能部分应用，撤销组不是事务。排版不包括浮动图片环绕、图片生成、自动目录创建和逐页视觉验收。

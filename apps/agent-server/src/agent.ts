@@ -1,44 +1,26 @@
 import {join} from 'node:path';
 import {mkdir} from 'node:fs/promises';
 import {
-  createAgentSession, createExtensionRuntime, ModelRuntime, SessionManager, SettingsManager,
+  createAgentSession, createExtensionRuntime, SessionManager, SettingsManager,
   type ResourceLoader, type ToolDefinition,
 } from '@earendil-works/pi-coding-agent';
 import type {AgentRuntime} from './app.js';
 import {Store,type SessionRecord,type Settings} from './store.js';
 import {WordClient} from './word-client.js';
 import {Run} from './runs.js';
-import {Credentials} from './credentials.js';
+import {ModelConfiguration} from './model-config.js';
 import {documentWorkflow} from './workflows.js';
-import {WritePolicy} from './write-policy.js';
+import {WritePolicy,confirmedNotApplied} from './write-policy.js';
 
 export class PiRuntime implements AgentRuntime {
-  private runtime?:ModelRuntime;
-  private credentials:Credentials;
-  constructor(private store:Store,private word:WordClient){this.credentials=new Credentials(store)}
-  private async models(){
-    if(!this.runtime){
-      const runtime=await ModelRuntime.create({authPath:join(this.store.root,'pi-auth.json'),modelsPath:join(this.store.root,'models.json')});
-      for(const [provider,key] of Object.entries(await this.credentials.load()))await runtime.setRuntimeApiKey(provider,key);
-      this.runtime=runtime;
-    }
-    return this.runtime;
-  }
+  readonly modelConfiguration:ModelConfiguration;
+  constructor(private store:Store,private word:WordClient){this.modelConfiguration=new ModelConfiguration(store)}
   async configure(settings:Settings,apiKey?:string){
-    if(settings.baseUrl){
-      const url=new URL(settings.baseUrl);
-      if(!['https:','http:'].includes(url.protocol)||url.username||url.password)throw new Error('模型地址必须为 HTTP(S) 地址且不能包含凭据');
-      const config=await this.store.read<{providers:Record<string,unknown>}>('models.json',{providers:{}});
-      config.providers[settings.provider]={baseUrl:settings.baseUrl,api:'openai-completions',models:[{id:settings.model,input:['text'],contextWindow:128000,maxTokens:8192}]};
-      await this.store.write('models.json',config);this.runtime=undefined;
-    }
-    const runtime=await this.models();
-    if(!runtime.getModel(settings.provider,settings.model))throw new Error('模型不存在，请检查提供方和模型 ID');
-    if(apiKey){await this.credentials.set(settings.provider,apiKey);await runtime.setRuntimeApiKey(settings.provider,apiKey)}
+    await this.modelConfiguration.configure(settings,apiKey);
   }
   async execute(record:SessionRecord,text:string,run:Run){
     const settings=await this.store.settings();
-    const runtime=await this.models();const model=runtime.getModel(settings.provider,settings.model);
+    const runtime=await this.modelConfiguration.models();const model=runtime.getModel(settings.provider,settings.model);
     if(!model)throw new Error('请先配置模型提供方、模型和凭据');
     if(!record.documentId)throw new Error('请先为会话选择 Word 文档');
     await this.word.data('word_get_document_info',{document_id:record.documentId});
@@ -66,10 +48,17 @@ export class PiRuntime implements AgentRuntime {
           const result=await (readOnly?pending:writes.observe(pending));
           run.emit('tool.completed',{name:tool.name,toolCallId,isError:result.isError??false});
           const content=(result.content as Array<{type:string;text?:string}>).filter(c=>c.type==='text').map(c=>({type:'text' as const,text:c.text??''}));
-          if(result.isError)throw new Error(content.map(c=>c.text).join('\n')||'Word 操作失败');
+          if(result.isError){
+            const message=content.map(c=>c.text).join('\n')||'Word 操作失败';
+            const error=new Error(message) as Error & {notApplied?:boolean};
+            // Only a structured server acknowledgement of pre-write validation
+            // permits retry. Transport failures and partial writes stay blocked.
+            error.notApplied=confirmedNotApplied(content);
+            throw error;
+          }
           return {content,details:result.structuredContent??{}};
         }catch(error){
-          if(!readOnly)writes.fail();
+          if(!readOnly&&!(error as {notApplied?:boolean}).notApplied)writes.fail();
           run.emit('tool.failed',{name:tool.name,toolCallId,error:error instanceof Error?error.message:'工具失败'});throw error;
         }
       },
@@ -115,5 +104,5 @@ ${await documentWorkflow()}`;
       }
     }
   }
-  async close(){}
+  async close(){await this.modelConfiguration.close()}
 }

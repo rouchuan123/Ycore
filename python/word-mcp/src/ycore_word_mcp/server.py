@@ -39,7 +39,10 @@ def create_server(worker=None):
         try:
             return await worker.call(method,**kwargs)
         except WordError as error:
-            raise ToolError(json.dumps({"ok":False,"error":{"code":error.code,"message":str(error)}},ensure_ascii=False)) from error
+            details = {"code":error.code,"message":str(error)}
+            if getattr(error, 'execution_status', None) == 'not_applied':
+                details['execution_status'] = 'not_applied'
+            raise ToolError(json.dumps({"ok":False,"error":details},ensure_ascii=False)) from error
 
     @server.tool(annotations=read)
     async def word_list_documents() -> dict:
@@ -58,7 +61,7 @@ def create_server(worker=None):
 
     @server.tool(annotations=read)
     async def word_read_content(document_id:DocId,start:Position=0,max_chars:Limit=10000) -> dict:
-        """Read live body text. Follow next_start to paginate. Preserves Word CR and table-cell markers."""
+        """Read live body text and paragraph boundaries/styles/spacing (rule 0=single, 1=1.5, 2=double, 3=at_least, 4=exactly, 5=multiple). Use returned paragraph start/end to select formatting ranges; never count characters yourself. Follow next_start to paginate. Preserves Word CR and table-cell markers."""
         return await invoke("read_content",document_id=document_id,start=start,max_chars=max_chars)
 
     @server.tool(annotations=read)
@@ -149,6 +152,56 @@ def create_server(worker=None):
     async def word_update_table_cells(document_id:DocId,updates:Annotated[list[CellUpdate],Field(min_length=1,max_length=100)],request_id:DocId,track_changes:bool=True) -> dict:
         """Update complete table-cell targets obtained from word_read_table. Validate every original before any write; group edits for one undo. Runtime failure may partially apply."""
         return await invoke("update_table_cells",document_id=document_id,updates=[item.model_dump() for item in updates],request_id=request_id,track_changes=track_changes)
+
+    @server.tool(annotations=read)
+    async def word_read_page_layout(document_id:DocId) -> dict:
+        """Read each section's margins in cm, paper size and header variants; returns section_ref for checked changes."""
+        return await invoke('read_page_layout',document_id=document_id)
+
+    @server.tool(annotations=write)
+    async def word_set_page_margins(document_id:DocId,section_ref:DocId,request_id:DocId,top_cm:Annotated[float,Field(ge=0,le=30)]|None=None,bottom_cm:Annotated[float,Field(ge=0,le=30)]|None=None,left_cm:Annotated[float,Field(ge=0,le=30)]|None=None,right_cm:Annotated[float,Field(ge=0,le=30)]|None=None) -> dict:
+        """Set margins of one previously read section in centimeters. Omitted margins stay unchanged. Repeat read/change for other sections. Does not save."""
+        return await invoke('set_page_margins',document_id=document_id,section_ref=section_ref,request_id=request_id,top_cm=top_cm,bottom_cm=bottom_cm,left_cm=left_cm,right_cm=right_cm)
+
+    @server.tool(annotations=write)
+    async def word_set_paragraph_spacing(document_id:DocId,target_ref:DocId,request_id:DocId,rule:Literal['single','one_and_half','double','at_least','exactly','multiple'],expected_text:Text|None=None,value:Annotated[float,Field(gt=0,le=1000)]|None=None,before_pt:Annotated[float,Field(ge=0,le=1584)]|None=None,after_pt:Annotated[float,Field(ge=0,le=1584)]|None=None) -> dict:
+        """Set spacing for ALL paragraphs containing the exact read range, not the section following a heading match. First read the FULL intended range using word_read_content(start, max_chars=end-start), then pass its target_ref. Omit expected_text: the server checks the original read snapshot for changes. For >20000 positions, read and format successive chunks, rereading after each write. exactly/at_least value is points; multiple value is line multiplier; double/single/one_and_half omit value. before_pt/after_pt are points. Returns actual spacing and affected range. Undoable, no save."""
+        return await invoke('set_paragraph_spacing',document_id=document_id,target_ref=target_ref,expected_text=expected_text,request_id=request_id,rule=rule,value=value,before_pt=before_pt,after_pt=after_pt)
+
+    @server.tool(annotations=read)
+    async def word_read_header_footer(document_id:DocId,section_index:Annotated[int,Field(ge=1)]=1,kind:Literal['header','footer']='header',variant:Literal['primary','first_page','even_pages']='primary') -> dict:
+        """Read one section's header/footer text, fields, image counts and linking state. Returns header_footer_ref. Body reads do not include these stories."""
+        return await invoke('read_header_footer',document_id=document_id,section_index=section_index,kind=kind,variant=variant)
+
+    @server.tool(annotations=write)
+    async def word_set_header_footer(document_id:DocId,header_footer_ref:DocId,expected_text:Text,text:Text,request_id:DocId,alignment:Literal['left','center','right']|None=None,affect_linked_sections:bool=False) -> dict:
+        """Replace a previously read plain-text header/footer. Unlinks from previous section; first/even variants enable corresponding page setup. Rejects fields/images/tables. Following linked sections require explicit affect_linked_sections=true approval. No save."""
+        return await invoke('set_header_footer',document_id=document_id,header_footer_ref=header_footer_ref,expected_text=expected_text,text=text,request_id=request_id,alignment=alignment,affect_linked_sections=affect_linked_sections)
+
+    @server.tool(annotations=write)
+    async def word_insert_image(document_id:DocId,target_ref:DocId,expected_text:Text,image_path:Annotated[str,Field(min_length=1,max_length=1000)],request_id:DocId,width_cm:Annotated[float,Field(gt=0,le=50)]|None=None,height_cm:Annotated[float,Field(gt=0,le=50)]|None=None,alt_text:Annotated[str,Field(max_length=2000)]='') -> dict:
+        """Embed local PNG/JPEG/BMP/GIF/TIFF as an inline picture at a read collapsed caret. Absolute path, <=50MB. Supply only width_cm OR height_cm to preserve aspect ratio. Does not fetch URLs or save."""
+        return await invoke('insert_image',document_id=document_id,target_ref=target_ref,expected_text=expected_text,image_path=image_path,request_id=request_id,width_cm=width_cm,height_cm=height_cm,alt_text=alt_text)
+
+    @server.tool(annotations=read)
+    async def word_list_tables_of_contents(document_id:DocId) -> dict:
+        """List existing automatic Word tables of contents and toc_ref. Plain manually typed contents are not TOC objects."""
+        return await invoke('list_tocs',document_id=document_id)
+
+    @server.tool(annotations=write)
+    async def word_update_table_of_contents(document_id:DocId,toc_ref:DocId,request_id:DocId,page_numbers_only:bool=False) -> dict:
+        """Update an existing previously read TOC's entries and page numbers, or only page numbers. Does not create a TOC or save. Re-read references after updating."""
+        return await invoke('update_toc',document_id=document_id,toc_ref=toc_ref,request_id=request_id,page_numbers_only=page_numbers_only)
+
+    @server.tool(annotations=write)
+    async def word_edit_table_structure(document_id:DocId,table_ref:DocId,axis:Literal['row','column'],action:Literal['insert','delete'],index:Annotated[int,Field(ge=1)],request_id:DocId,count:Annotated[int,Field(ge=1,le=30)]=1) -> dict:
+        """Insert/delete rows or columns in a regular unmerged, non-nested table read via word_read_table. One-based index: insert BEFORE index, size+1 appends; delete starts at index and removes content. Cannot delete every row/column. No save; structural edits use undo, not tracked revisions."""
+        return await invoke('edit_table_structure',document_id=document_id,table_ref=table_ref,axis=axis,action=action,index=index,count=count,request_id=request_id)
+
+    @server.tool(annotations=write)
+    async def word_merge_table_cells(document_id:DocId,table_ref:DocId,start_row:Annotated[int,Field(ge=1)],start_column:Annotated[int,Field(ge=1)],end_row:Annotated[int,Field(ge=1)],end_column:Annotated[int,Field(ge=1)],request_id:DocId) -> dict:
+        """Merge a rectangular block in a previously read regular unmerged, non-nested table. Word combines cell content. One-based inclusive coordinates. Re-read table after merge. No save; undoable, not tracked revisions."""
+        return await invoke('merge_table_cells',document_id=document_id,table_ref=table_ref,start_row=start_row,start_column=start_column,end_row=end_row,end_column=end_column,request_id=request_id)
 
     return server
 

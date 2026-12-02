@@ -3,6 +3,7 @@ import {createRoot} from 'react-dom/client';
 import {FileText, Plus, Settings, RefreshCw, Send, Square, PanelLeftClose, Check, AlertCircle, MessageSquare, X, FileSearch} from 'lucide-react';
 import './style.css';
 import {Markdown} from './Markdown';
+import {ModelSettings} from './ModelSettings';
 
 type Session = {id:string; title:string; documentId?:string; documentName?:string; lastRun?:{status:string;error?:string}; messages:Message[]};
 type Message = {role:string; content:string};
@@ -13,7 +14,7 @@ async function api(path:string, method='GET', body?:unknown) {
   const data=await response.json(); if(!response.ok) throw new Error(data.error?.message||data.message||'请求失败'); return data;
 }
 
-function toolLabel(name:string){return ({word_replace_text:'替换文字',word_insert_text:'插入文字',word_delete_range:'删除文字',word_find_text:'定位原文',word_read_content:'读取正文',word_get_document_info:'读取文档状态',word_get_selection:'读取当前选区',word_apply_style:'应用样式',word_set_format:'设置格式',word_add_comment:'添加批注',word_insert_table:'插入表格',word_save_document:'保存文档',word_export_pdf:'导出 PDF',word_review_revisions:'处理修订'} as Record<string,string>)[name]||name}
+function toolLabel(name:string){return ({word_read_page_layout:'读取页面设置',word_set_page_margins:'设置页边距',word_set_paragraph_spacing:'设置行距与段间距',word_read_header_footer:'读取页眉页脚',word_set_header_footer:'设置页眉页脚',word_insert_image:'插入图片',word_list_tables_of_contents:'读取目录',word_update_table_of_contents:'更新目录',word_edit_table_structure:'增删表格行列',word_merge_table_cells:'合并单元格',word_replace_text:'替换文字',word_insert_text:'插入文字',word_delete_range:'删除文字',word_find_text:'定位原文',word_read_content:'读取正文',word_get_document_info:'读取文档状态',word_get_selection:'读取当前选区',word_apply_style:'应用样式',word_set_format:'设置格式',word_add_comment:'添加批注',word_insert_table:'插入表格',word_save_document:'保存文档',word_export_pdf:'导出 PDF',word_review_revisions:'处理修订'} as Record<string,string>)[name]||name}
 
 function App(){
   const [sessions,setSessions]=useState<Session[]>([]),[active,setActive]=useState<Session|null>(null);
@@ -22,7 +23,6 @@ function App(){
   const [events,setEvents]=useState<RunEvent[]>([]),[answer,setAnswer]=useState('');
   const [context,setContext]=useState<any>(null),[contextBusy,setContextBusy]=useState(false);
   const [settings,setSettings]=useState(false),[sidebar,setSidebar]=useState(()=>window.innerWidth>600);
-  const [model,setModel]=useState(''),[provider,setProvider]=useState(''),[key,setKey]=useState(''),[baseUrl,setBaseUrl]=useState('');
   const [approval,setApproval]=useState<any>(null),[runId,setRunId]=useState('');
   const stream=useRef<EventSource|null>(null),bottom=useRef<HTMLDivElement>(null);
   const lastEvent=useRef(0);
@@ -61,7 +61,6 @@ function App(){
   async function send(){if(!draft.trim()||running||sending.current)return;sending.current=true;try{setError('');let s=active;if(!s){s=await api('/sessions','POST',{});setSessions(v=>[s!,...v])}const text=draft;const result=await api('/sessions/'+s!.id+'/messages','POST',{text});setActive({...s!,messages:[...s!.messages,{role:'user',content:text}]});setDraft('');setEvents([]);setAnswer('');connect(result.runId,s!.id)}catch(e){report(e)}finally{sending.current=false}}
   async function inspect(view:'selection'|'body'|'checks'){if(!active)return;setContextBusy(true);try{const result=await api('/sessions/'+active.id+'/document-context?view='+view);setContext({...result,view});setError('')}catch(e){report(e)}finally{setContextBusy(false)}}
   async function bind(documentId:string){if(!active)return;try{setActive(await api('/sessions/'+active.id+'/document','PUT',{documentId:documentId||null}));setContext(null)}catch(e){report(e)}}
-  async function saveSettings(){try{await api('/settings','PUT',{provider,model,baseUrl:baseUrl.trim()||undefined,apiKey:key||undefined});setKey('');setSettings(false);await refresh()}catch(e){report(e)}}
   async function decide(approved:boolean){try{await api('/approvals/'+approval.id,'POST',{approved});setApproval(null)}catch(e){report(e)}}
   const doc=documents.find(d=>d.document_id===active?.documentId);
   const activity=events.filter(e=>e.type.startsWith('tool.')||e.type==='run.started');
@@ -69,7 +68,7 @@ function App(){
     {sidebar&&<aside className="sidebar"><div className="brand"><span className="brandmark">Y</span><span>YCore<small>文档工作台</small></span><button className="icon" aria-label="隐藏侧栏" onClick={()=>setSidebar(false)}><PanelLeftClose size={18}/></button></div>
       <button className="new-session" disabled={running} onClick={create}><Plus size={18}/> 新建会话</button><div className="section-label">最近会话</div>
       <nav>{sessions.map(s=><button key={s.id} disabled={running} className={'session '+(active?.id===s.id?'selected':'')} onClick={()=>select(s.id)}><MessageSquare size={16}/><span>{s.title||'新的文档会话'}</span></button>)}</nav>
-      <div className="sidebar-footer"><span className="local-badge">本地运行</span><p>文档保留在 Microsoft Word 中</p><button onClick={()=>{setProvider(status.provider||'');setModel(status.model||'');setBaseUrl(status.baseUrl||'');setSettings(true)}}><Settings size={17}/> 模型与连接设置</button></div></aside>}
+      <div className="sidebar-footer"><span className="local-badge">本地运行</span><p>文档保留在 Microsoft Word 中</p><button onClick={()=>setSettings(true)}><Settings size={17}/> 模型与连接设置</button></div></aside>}
     <main><header>{!sidebar&&<button className="icon" aria-label="显示侧栏" onClick={()=>setSidebar(true)}><PanelLeftClose size={19}/></button>}<div><span className="eyebrow">WORKSPACE</span><h1>{active?.title||'文档协作空间'}</h1></div><span className="model-badge">{status.model||'尚未配置模型'}</span></header>
       <div className="document-bar"><FileText size={21}/><div className="document-control"><label htmlFor="document">当前文档</label><select id="document" disabled={!active||running} value={active?.documentId||''} onChange={e=>bind(e.target.value)}><option value="">{active?.documentName&&!active.documentId?'请重新绑定：'+active.documentName:active?'选择已打开的 Word 文档':'创建会话后绑定文档'}</option>{documents.map(d=><option key={d.document_id} value={d.document_id}>{d.name}{d.saved?'':' · 未保存'}</option>)}</select></div>{doc&&<span className="save-status">{doc.saved?'已保存':'含未保存修改'}</span>}<button className="icon" title="刷新打开的文档" aria-label="刷新打开的文档" onClick={refreshDocs}><RefreshCw size={17}/></button></div>
       {error&&<div role="alert" className="error"><AlertCircle size={17}/><span>{error}</span><button className="icon" aria-label="关闭提示" onClick={()=>setError('')}><X size={16}/></button></div>}
@@ -83,7 +82,7 @@ function App(){
         {approval.arguments.output_path&&<p>输出文件：{approval.arguments.output_path}</p>}
         {approval.arguments.action&&<p>修订处理：{approval.arguments.action==='accept'?'接受':'拒绝'}</p>}
         <details><summary>操作详情</summary><pre>{JSON.stringify(approval.arguments,null,2)}</pre></details><div><button onClick={()=>decide(false)}>拒绝</button><button className="primary" onClick={()=>decide(true)}>允许本次操作</button></div></div>}<div className="composer"><textarea aria-label="发送给 YCore 的消息" placeholder="描述你的要求，或先在 Word 中选择一段内容…" value={draft} onChange={e=>setDraft(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();void send()}}}/><div className="composer-bottom"><span>{doc?doc.name:'可以先选择文档，再开始工作'}</span>{stopping&&<span role="status">正在停止，等待已发出的操作返回…</span>}{running?<button disabled={stopping} className="send stop" aria-label="停止任务" onClick={()=>api('/runs/'+runId+'/stop','POST',{}).catch(report)}><Square size={17}/></button>:<button className="send" aria-label="发送消息" disabled={!draft.trim()} onClick={send}><Send size={18}/></button>}</div></div><p className="composer-hint">Enter 发送 · Shift + Enter 换行 · 修改仍可在 Word 中审阅</p></footer>
-    </main>{settings&&<div className="modal-backdrop"><section role="dialog" aria-modal="true" aria-labelledby="settings-title" className="modal"><button className="icon close" aria-label="关闭设置" onClick={()=>setSettings(false)}><X/></button><h2 id="settings-title">模型与连接</h2><p>凭据保存在本机后端，不会返回浏览器。</p><label>Provider<input value={provider} onChange={e=>setProvider(e.target.value)} placeholder="例如 anthropic / openai"/></label><label>模型 ID<input value={model} onChange={e=>setModel(e.target.value)} placeholder="输入该 Provider 的模型 ID"/></label><label>兼容接口地址（可选）<input value={baseUrl} onChange={e=>setBaseUrl(e.target.value)} placeholder="例如 https://api.deepseek.com"/></label><label>API Key<input type="password" autoComplete="new-password" value={key} onChange={e=>setKey(e.target.value)} placeholder="留空保留已有凭据"/></label><button className="primary" onClick={saveSettings}>保存设置</button></section></div>}
+    </main>{settings&&<ModelSettings current={status} onClose={()=>setSettings(false)} onSaved={()=>void refresh()}/>}
   </div>
 }
 createRoot(document.getElementById('root')!).render(<App/>);
