@@ -211,7 +211,24 @@ class FormatPlanTools:
         return {"ok": True, "total": len(differences), "differences": differences[offset:end],
                 "next_offset": end if end < len(differences) else None}
 
-    def read_format_map(self, document_id, offset=0, limit=80):
+    def read_format_map(self, document_id, offset=0, limit=80, snapshot_key=None, refresh_snapshot=False):
+        key = (document_id, snapshot_key)
+        cache = getattr(self, "format_map_pages", None)
+        if cache is None:
+            self.format_map_pages = cache = {}
+        snapshot = cache.get(key) if snapshot_key and not refresh_snapshot else None
+        if snapshot is None:
+            snapshot = self.format_map_snapshot(document_id)
+            if snapshot_key:
+                if key not in cache and len(cache) >= 4:
+                    cache.pop(next(iter(cache)))
+                cache[key] = snapshot
+        end = offset + limit
+        groups, anchors = snapshot["groups"], snapshot["anchors"]
+        return {**snapshot, "groups": groups[offset:end], "anchors": anchors[offset:end],
+                "next_offset": end if end < max(len(groups), len(anchors)) else None}
+
+    def format_map_snapshot(self, document_id):
         doc = self.document(document_id)
         groups, anchors = [], []
         count = 0
@@ -241,9 +258,8 @@ class FormatPlanTools:
         return {"ok":True,"paragraph_count":count, "sections":pages,
                 "groups":[{"start":g["start"],"end":g["end"],"outline_level":g["key"][0],
                            "style":g["key"][1],"in_table":g["key"][2],"preview":g["preview"]}
-                          for g in groups[offset:offset+limit]],
-                "anchors":anchors[offset:offset+limit],
-                "next_offset":offset+limit if offset+limit < max(len(groups),len(anchors)) else None,
+                          for g in groups],
+                "anchors":anchors,
                 "tables":int(doc.Tables.Count), "toc":int(doc.TablesOfContents.Count),
                 "inline_images":int(doc.InlineShapes.Count)}
 

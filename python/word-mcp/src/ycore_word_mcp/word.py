@@ -238,6 +238,7 @@ class WordBackend(ContextTools, LayoutTools, CopyTools, FormatPlanTools):
                 getattr(self,'format_batches',{}).clear()
                 getattr(self,'context_index_fingerprints',{}).clear()
                 getattr(self,'structure_pages',{}).clear()
+                getattr(self,'format_map_pages',{}).clear()
             cleanup_errors = []
             def cleanup(action):
                 try:

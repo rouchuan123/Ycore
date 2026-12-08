@@ -1,6 +1,7 @@
 from ycore_word_mcp.context_tools import rank_rows, terms
 from ycore_word_mcp.context_tools import ContextTools
 from ycore_word_mcp.errors import WordError
+from ycore_word_mcp.format_plan import FormatPlanTools
 import pytest
 from types import SimpleNamespace
 
@@ -15,6 +16,69 @@ def test_chinese_bigrams_and_exact_topic_ranking():
 def test_duplicate_results_keep_distinct_positions():
     rows = [{'text':'实验方法','start':20},{'text':'实验方法','start':10}]
     assert rank_rows(rows,'实验方法') == [1,0]
+
+
+def test_structure_snapshot_reuses_one_scan_for_pages_and_can_refresh():
+    backend = ContextTools()
+    scans = 0
+    rows = [
+        dict.fromkeys(('style','outline_level','font_name','font_size','bold','italic','alignment',
+                       'line_spacing_rule','line_spacing_pt','before_pt','after_pt'),
+                      None) | {'index': i, 'start': i-1, 'end': i, 'kind': 'paragraph',
+                               'in_table': False, 'text': '段', 'section_path': []}
+        for i in range(1, 4)
+    ]
+
+    def snapshot(document_id, session_key):
+        nonlocal scans
+        scans += 1
+        return object(), rows, f'fingerprint-{scans}'
+
+    def unexpected_revision(doc):
+        pytest.fail('Snapshot pagination must not query Word again')
+
+    backend.context_snapshot = snapshot
+    backend.structure_revision = unexpected_revision
+    args = {'session_key': 'session', 'snapshot_key': 'run'}
+    first = backend.read_structure('doc', limit=2, **args)
+    last = backend.read_structure('doc', start_paragraph=first['next_start'], limit=2, **args)
+    repeated = backend.read_structure('doc', limit=2, **args)
+
+    assert scans == 1
+    assert last['paragraphs'][0]['index'] == 3
+    assert first['fingerprint'] == last['fingerprint']
+    assert repeated == first
+
+    fresh = backend.read_structure('doc', refresh_snapshot=True, **args)
+    assert fresh['fingerprint'] != first['fingerprint']
+    live = backend.read_structure('doc', limit=1, session_key='session')
+    assert live['fingerprint'] != fresh['fingerprint']
+    next_run = backend.read_structure('doc', session_key='session', snapshot_key='next')
+    assert next_run['fingerprint'] != fresh['fingerprint']
+    assert scans == 4
+
+
+def test_format_map_reads_once_for_each_run_and_paginates_the_same_snapshot():
+    backend = FormatPlanTools()
+    scans = []
+
+    def scan(document_id):
+        scans.append(document_id)
+        return {"ok": True, "paragraph_count": len(scans),
+                "groups": [{"start": 1}, {"start": 2}],
+                "anchors": [{"paragraph": 1}, {"paragraph": 2}, {"paragraph": 3}]}
+
+    backend.format_map_snapshot = scan
+    first = backend.read_format_map("doc", limit=1, snapshot_key="run")
+    later = backend.read_format_map("doc", offset=first["next_offset"], limit=2, snapshot_key="run")
+    assert backend.read_format_map("doc", limit=1, snapshot_key="run") == first
+    assert scans == ["doc"]
+    assert later["groups"] == [{"start": 2}]
+    assert later["anchors"] == [{"paragraph": 2}, {"paragraph": 3}]
+    assert later["next_offset"] is None
+    assert backend.read_format_map("doc", snapshot_key="run", refresh_snapshot=True)["paragraph_count"] == 2
+    assert backend.read_format_map("doc", snapshot_key="next-run")["paragraph_count"] == 3
+    assert backend.read_format_map("doc")["paragraph_count"] == 4
 
 
 def test_prepare_rejects_ambiguous_and_unsupported_targets_before_write():

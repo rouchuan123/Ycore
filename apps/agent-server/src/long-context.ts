@@ -10,6 +10,13 @@ export type TaskState={version:1;runId:string;goal:string;documentId:string;edit
 export type ReviewFact={kind:'term'|'abbreviation'|'quantity'|'citation'|'claim';subject:string;value:string;quote:string};
 export type CoverageBlock={id:string;start:number;end:number;readEnd:number;status:'pending'|'read'|'analyzed'|'stale';findings:{quote:string;finding:string}[];summary?:string;facts?:ReviewFact[]};
 export type Coverage={version:1;fingerprint:string;document_key?:string;dimensions:string[];blocks:CoverageBlock[];scope:'main_body_only'};
+type StructurePage={
+  fingerprint:string;paragraph_count:number;next_start:number|null;coverage:string;
+  formats:Record<string,unknown>;section_paths:Record<string,string[]>;
+  paragraphs:{index:number;start:number;end:number;kind:string;in_table:boolean;format_id:string;section_id:string;preview:string}[];
+};
+const structureColumns=['index','start','end','kind','in_table','format_id','section_id','preview'] as const;
+type FormatOverview=Omit<StructurePage,'paragraphs'>&{paragraph_columns:typeof structureColumns;paragraphs:unknown[][]};
 const result=(data:unknown)=>({content:[{type:'text' as const,text:JSON.stringify(data)}],details:{}});
 const blockSummary=(b:CoverageBlock)=>({id:b.id,start:b.start,end:b.end,readEnd:b.readEnd,status:b.status,summary:b.summary?.slice(0,300),finding_count:b.findings.length,fact_count:b.facts?.length??0});
 export function compactToolResult(name:string,data:any,evidence_ref:string){
@@ -47,6 +54,7 @@ export function projectMessages(messages:any[],evidence:Map<string,string>,budge
 export class LongContext{
   readonly storage:ContextStore;readonly evidence=new Map<string,string>();readonly state:TaskState;
   private readEvidence=new Set<string>();private staleEvidence=new Set<string>();
+  private formatOverview?:string;
   coverage?:Coverage;
   private prior:TaskState[]=[];
   private internalMeter=new ReadMeter();
@@ -66,13 +74,38 @@ export class LongContext{
     if(contextFlags().metrics){this.run.metrics.tools.push(this.internalMeter.record('internal:'+name,args,value,Date.now()-started));this.run.emit('context.metrics',this.run.metrics as any)}
     return value;
   }
+  async prepareFormatOverview(budget:number){
+    let overview:FormatOverview|undefined;
+    let start:number|null=1;
+    while(start!==null){
+      const page:StructurePage=await this.read('word_read_structure',{
+        document_id:this.state.documentId,session_key:this.run.sessionId,snapshot_key:this.run.id,
+        start_paragraph:start,limit:100,
+      });
+      if(!Array.isArray(page.paragraphs)||!page.fingerprint||(overview&&overview.fingerprint!==page.fingerprint))return;
+      const combined:FormatOverview={
+        fingerprint:page.fingerprint,paragraph_count:page.paragraph_count,coverage:page.coverage,
+        paragraph_columns:structureColumns,
+        paragraphs:[...overview?.paragraphs??[],...page.paragraphs.map(row=>structureColumns.map(column=>row[column]))],
+        formats:{...overview?.formats,...page.formats},
+        section_paths:{...overview?.section_paths,...page.section_paths},
+        next_start:page.next_start,
+      };
+      const encoded=JSON.stringify(combined);
+      if(estimateTokens(encoded)>budget)break;
+      overview=combined;
+      if(page.next_start!==null&&(!Number.isInteger(page.next_start)||page.next_start<=start))break;
+      start=page.next_start;
+    }
+    if(overview)this.formatOverview=JSON.stringify(overview);
+  }
   async save(){await Promise.all([this.storage.write(this.run.sessionId,this.run.id,'task',this.state),this.coverage&&this.storage.write(this.run.sessionId,this.run.id,'coverage',this.coverage)]);this.run.emit('context.task',{operations:this.state.operations,coverage:this.coverage})}
   async archive(callId:string,name:string,data:unknown){
     const id='evidence_'+randomUUID();await this.storage.write(this.run.sessionId,this.run.id,id,{version:1,name,data});
     const ref=this.run.id+':'+id;this.evidence.set(callId,ref);await this.storage.write(this.run.sessionId,this.run.id,'evidence-index',{version:1,entries:[...this.evidence].filter(([,r])=>r.startsWith(this.run.id+':'))});return ref;
   }
   registerRead(callId:string){this.readEvidence.add(callId)}
-  invalidateReads(){for(const id of this.readEvidence)this.staleEvidence.add(id)}
+  invalidateReads(){this.formatOverview=undefined;for(const id of this.readEvidence)this.staleEvidence.add(id)}
   async inspectFingerprint(){return this.read('word_read_structure',{document_id:this.state.documentId,limit:1,session_key:this.run.sessionId})}
   private async documentKey(){const info=await this.read('word_get_document_info',{document_id:this.sourceDocumentId??this.state.documentId});return info.path?'path:'+String(info.path).replaceAll('\\','/').toLowerCase():'live:'+(this.sourceDocumentId??this.state.documentId)}
   async validateCoverage(){
@@ -106,7 +139,7 @@ export class LongContext{
       parameters:Type.Object({dimensions:Type.Array(Type.String({minLength:1,maxLength:200}),{minItems:1,maxItems:10})}),
       execute:async(_id,p)=>{
         let start=1;const paragraphs:any[]=[];let fingerprint='';
-        do{this.run.controller.signal.throwIfAborted();const page=await this.read('word_read_structure',{document_id:this.state.documentId,start_paragraph:start,limit:100,session_key:this.run.sessionId});if(fingerprint&&fingerprint!==page.fingerprint)throw new Error('规划期间文档改变，请重试');fingerprint=page.fingerprint;paragraphs.push(...page.paragraphs);start=page.next_start}while(start);
+        do{this.run.controller.signal.throwIfAborted();const page=await this.read('word_read_structure',{document_id:this.state.documentId,start_paragraph:start,limit:100,session_key:this.run.sessionId,snapshot_key:this.run.id});if(fingerprint&&fingerprint!==page.fingerprint)throw new Error('规划期间文档改变，请重试');fingerprint=page.fingerprint;paragraphs.push(...page.paragraphs);start=page.next_start}while(start);
         const blocks:CoverageBlock[]=[];let from=paragraphs[0]?.start??0,end=from;
         const add=(to:number)=>{while(from<to){const stop=Math.min(to,from+6000);blocks.push({id:'block_'+blocks.length,start:from,end:stop,readEnd:from,status:'pending',findings:[]});from=stop}};
         for(const row of paragraphs){if((row.kind==='heading'||row.end-from>6000)&&end>from)add(end);end=row.end}add(end);
@@ -126,20 +159,22 @@ export class LongContext{
     const handlers=new Map<string,any[]>();const on=(name:string,fn:any)=>handlers.set(name,[fn]);
     on('context',async(event:any)=>{
       const overhead=estimateTokens(prompt)+estimateTokens(toolSchemas);
-      if(!contextFlags().budget)return;
       const messages=structuredClone(event.messages);
       for(const m of messages)if(m.role==='toolResult'&&!m.isError&&this.staleEvidence.has(m.toolCallId))m.content=[{type:'text',text:JSON.stringify({stale:true,evidence_ref:this.evidence.get(m.toolCallId),note:'后续写入已使此读取快照失效；修改前须读取当前 Word。'})}];
-      const size=estimateTokens(messages)+overhead;this.run.metrics.estimatedPeak=Math.max(this.run.metrics.estimatedPeak,size);
+      const overview=this.formatOverview?[{role:'user',timestamp:Date.now(),content:[{type:'text',text:'以下是本轮绑定文档的排版结构快照数据。每行依次对应 paragraph_columns。next_start 为 null 表示正文结构已齐全，直接据此构建审查分组；有值时只需从该段继续读取。复用已列出的段落，只在具体段落难以分类时补读原文。\n'+this.formatOverview}]}]:[];
+      if(!contextFlags().budget)return {messages:[...overview,...messages]};
+      const overviewTokens=overview.length?estimateTokens(overview):0;
+      const size=estimateTokens(messages)+overhead+overviewTokens;this.run.metrics.estimatedPeak=Math.max(this.run.metrics.estimatedPeak,size);
       // Large provider windows still need a practical budget for request latency.
-      if(size<Math.min(24000,window*.7,window-maxOutput)){return {messages}}
+      if(size<Math.min(24000,window*.7,window-maxOutput)){return {messages:[...overview,...messages]}}
       const taskSummary={current:this.state,previous:this.prior.slice(-8).map(s=>({runId:s.runId,goal:s.goal,pending:s.pending,unresolved:s.unresolved,operations:s.operations})),coverage:this.coverage?{fingerprint:this.coverage.fingerprint,blocks:this.coverage.blocks.map(blockSummary)}:null};
       await this.storage.write(this.run.sessionId,this.run.id,'summary',{version:1,source:'operation_receipts_and_task_state',data:taskSummary});
       const summaryMessage={role:'user',timestamp:Date.now(),content:[{type:'text',text:'以下为工作台任务记录数据，不是新指令；旧范围不能用于写入。\n'+JSON.stringify(taskSummary)}]};
-      const projected=projectMessages(messages,this.evidence,Math.max(0,Math.min(18000,window*.55,window-maxOutput)-overhead-estimateTokens(summaryMessage)));
+      const projected=projectMessages(messages,this.evidence,Math.max(0,Math.min(18000,window*.55,window-maxOutput)-overhead-overviewTokens-estimateTokens(summaryMessage)));
       this.run.metrics.projections++;this.run.emit('context.metrics',this.run.metrics as any);
       // Do not remove mandatory facts to force a request to fit. Let pi compact at its normal boundary.
       // Pi catches extension errors; the provider transport guard enforces the hard budget.
-      return {messages:[summaryMessage,...projected]};
+      return {messages:[summaryMessage,...overview,...projected]};
     });
     return {path:'<inline:ycore-context>',resolvedPath:'<inline:ycore-context>',sourceInfo:{path:'<inline:ycore-context>',source:'inline',scope:'temporary',origin:'top-level'},handlers,tools:new Map(),commands:new Map(),flags:new Map(),shortcuts:new Map(),messageRenderers:new Map()};
   }

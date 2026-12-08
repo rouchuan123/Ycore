@@ -110,14 +110,14 @@ def create_server(worker=None, *, workbench=False):
         return result
 
     @server.tool(annotations=read)
-    async def word_read_structure(document_id:DocId,start_paragraph:Annotated[int,Field(ge=1)]=1,limit:Annotated[int,Field(ge=1,le=100)]=100,session_key:DocId|None=None,outline_level:Annotated[int,Field(ge=1,le=9)]|None=None) -> dict:
-        """For a specific heading level pass outline_level (一级标题 = 1): quickly returns confirmed headings with fresh target_ref for word_set_format. Follow next_start if present. Omit outline_level for full structure, format dictionaries and batch fingerprint. Main body only."""
-        return await invoke('read_structure',document_id=document_id,start_paragraph=start_paragraph,limit=limit,session_key=session_key,outline_level=outline_level)
+    async def word_read_structure(document_id:DocId,start_paragraph:Annotated[int,Field(ge=1)]=1,limit:Annotated[int,Field(ge=1,le=100)]=100,session_key:DocId|None=None,outline_level:Annotated[int,Field(ge=1,le=9)]|None=None,snapshot_key:DocId|None=None,refresh_snapshot:bool=False) -> dict:
+        """Omit outline_level for paged structure, format dictionaries and a batch fingerprint. The workbench supplies snapshot_key for one scan per run; follow next_start and reuse pages already read. Set refresh_snapshot only when the document changed or the user asks for a fresh read. For confirmed headings with live target_ref, pass outline_level (一级标题 = 1). Main body only."""
+        return await invoke('read_structure',document_id=document_id,start_paragraph=start_paragraph,limit=limit,session_key=session_key,outline_level=outline_level,snapshot_key=snapshot_key,refresh_snapshot=refresh_snapshot)
 
     @server.tool(annotations=read)
-    async def word_read_format_map(document_id:DocId,offset:Position=0,limit:Annotated[int,Field(ge=1,le=100)]=80) -> dict:
-        """Locate editable paragraph groups in one pass. Returns runs of equal style/outline, short text and heading anchors (e.g. abstract/references), section boundaries, tables and TOC. Paginates groups and anchors together; no full body text."""
-        return await invoke("read_format_map",document_id=document_id,offset=offset,limit=limit)
+    async def word_read_format_map(document_id:DocId,offset:Position=0,limit:Annotated[int,Field(ge=1,le=100)]=80,snapshot_key:DocId|None=None,refresh_snapshot:bool=False) -> dict:
+        """Read style groups, section boundaries, table/TOC counts and short anchors. Use when the structure preview lacks an overview you need. The workbench supplies a per-run snapshot key; follow next_offset for another page of the same scan. Refresh only after a known document change."""
+        return await invoke("read_format_map",document_id=document_id,offset=offset,limit=limit,snapshot_key=snapshot_key,refresh_snapshot=refresh_snapshot)
 
     @server.tool(annotations=read)
     async def word_read_format_differences(document_id:DocId,audit_ref:DocId,offset:Position=0,limit:Annotated[int,Field(ge=1,le=50)]=30,manual_only:bool=False) -> dict:
