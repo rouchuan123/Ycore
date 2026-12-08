@@ -55,9 +55,11 @@ export async function createApp(store:Store,word:Documents,agent:AgentRuntime){
     const e=error as Error & {statusCode?:number};
     reply.code(e.statusCode??400).send({error:{message:e.message}});
   });
-  const session=async(id:string)=>{
-    const s=await store.get(id);return {...s,activeRun:active.get(id)};
+  const sessionView=(s:SessionRecord)=>{
+    const activeRun=active.get(s.id);
+    return {...s,activeRun:activeRun&&!runs.get(activeRun)?.terminal?activeRun:undefined};
   };
+  const session=async(id:string)=>sessionView(await store.get(id));
   const idle=(id:string)=>{if(active.has(id)||editing.has(id))throw new Error('会话正在执行或更新，请稍后重试')};
   const getRun=(id:string)=>{const run=runs.get(id);if(!run)throw new Error('任务不存在');return run};
   app.get<{Params:{id:string}}>('/api/runs/:id/metrics',async request=>runs.get(request.params.id)?.metrics??contextStore.findMetrics(request.params.id));
@@ -113,7 +115,7 @@ export async function createApp(store:Store,word:Documents,agent:AgentRuntime){
     schema:{body:{type:'object',required:['provider'],additionalProperties:false,properties:{provider:providerSchema}}},
   },async request=>updateModels(()=>models().refresh(request.body.provider)));
   app.get('/api/status',async()=>({ready:true,...await store.settings(),platform:process.platform}));
-  app.get('/api/sessions',async()=>({sessions:await store.list()}));
+  app.get('/api/sessions',async()=>({sessions:(await store.list()).map(sessionView)}));
   app.post('/api/sessions',async()=>store.create());
   app.get<{Params:{id:string}}>('/api/sessions/:id',async request=>session(request.params.id));
   app.delete<{Params:{id:string}}>('/api/sessions/:id',async request=>{
@@ -216,14 +218,19 @@ export async function createApp(store:Store,word:Documents,agent:AgentRuntime){
     run.formatRequested=request.body.formatRequested===true;
     runs.set(run.id,run);active.set(id,run.id);
     const started=performance.now();
+    const finishRecord=(status:'completed'|'stopped'|'failed',error?:string)=>{
+      const durationMs=Math.round(performance.now()-started);
+      run.metrics.phases!.totalMs=durationMs;
+      s.lastRun={id:run.id,status,startedAt:run.startedAt,durationMs,toolCalls:run.toolCalls,error};
+    };
     const task=(async()=>{
       try{
         s.editMode=request.body.editMode??s.editMode??'review';
         s.fullAccess=request.body.fullAccess===true;
         s.messages.push({role:'user',content:text});
-        s.lastRun={id:run.id,status:'running'};
+        s.lastRun={id:run.id,status:'running',startedAt:run.startedAt};
         if(s.messages.length===1)s.title=cleanSessionTitle(run.formatRequested?s.requirements?.name??text:text)||'新的文档会话';
-        await store.save(s);run.emit('run.started');
+        await store.save(s);run.emit('run.started',{startedAt:run.startedAt});
         await agent.execute(s,text,run);
         if(!run.controller.signal.aborted&&!run.formatRequested&&agent.summarizeTitle&&s.messages.filter(message=>message.role==='user').length===1){
           try{
@@ -231,22 +238,20 @@ export async function createApp(store:Store,word:Documents,agent:AgentRuntime){
             if(title&&!run.controller.signal.aborted)s.title=cleanSessionTitle(title)||s.title;
           }catch{/* Title generation must never turn a successful document operation into a failure. */}
         }
-        s.lastRun={id:run.id,status:run.controller.signal.aborted?'stopped':'completed'};
+        finishRecord(run.controller.signal.aborted?'stopped':'completed');
         await store.save(s);
-        run.metrics.phases!.totalMs=Math.round(performance.now()-started);
         run.finish(run.controller.signal.aborted?'run.stopped':'run.completed');
       }catch(error){
         const message=error instanceof Error?error.message:'任务失败';
-        s.lastRun={id:run.id,status:run.controller.signal.aborted?'stopped':'failed',error:message};
+        finishRecord(run.controller.signal.aborted?'stopped':'failed',message);
         try{await store.save(s)}catch{/* Preserve the execution failure if storage also failed. */}
-        run.metrics.phases!.totalMs=Math.round(performance.now()-started);
         run.finish(run.controller.signal.aborted?'run.stopped':'run.failed',message);
       }finally{await contextStore.write(id,run.id,'metrics',run.metrics).catch(()=>{});active.delete(id)}
     })();
     tasks.add(task);void task.finally(()=>tasks.delete(task));
     // Bound retained task histories; active tasks are never evicted.
     for(const [key,value] of runs){if(runs.size<=100)break;if(value.terminal)runs.delete(key)}
-    return {runId:run.id};
+    return {runId:run.id,startedAt:run.startedAt};
   });
   app.post<{Params:{id:string}}>('/api/runs/:id/stop',async request=>{getRun(request.params.id).stop();return {ok:true}});
   app.post<{Params:{id:string};Body:{approved:boolean}}>('/api/approvals/:id',{

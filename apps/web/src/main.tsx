@@ -35,6 +35,8 @@ import type {SettingsSection, ThemePref} from './SettingsWindow';
 import {ContextStats} from './ContextStats';
 import {CommandPalette, type CommandOption} from './CommandPalette';
 import {ToastViewport, useToasts} from './Toast';
+import {useSessionRuns, type RunStatus} from './useSessionRuns';
+import {RunElapsed, formatRunDuration} from './RunElapsed';
 
 type Requirements = {id: string; name: string};
 type Message = {role: string; content: string; download?: {id: string; name: string}};
@@ -45,7 +47,8 @@ type Session = {
   fullAccess?: boolean;
   documentId?: string;
   documentName?: string;
-  lastRun?: {status: string; error?: string};
+  activeRun?: string;
+  lastRun?: {id: string; status: RunStatus; error?: string; startedAt?: number; durationMs?: number; toolCalls?: number};
   requirements?: Requirements;
   messages: Message[];
 };
@@ -56,7 +59,6 @@ type Document = {
   saved: boolean;
   visible?: boolean;
 };
-type RunEvent = {id: number; type: string; data: any};
 type InspectorView = 'selection' | 'body' | 'checks';
 
 async function api(path: string, method = 'GET', body?: unknown) {
@@ -144,24 +146,19 @@ function applyThemeToDom(pref: ThemePref) {
 
 function App() {
   const [sessions, setSessions] = useState<Session[]>([]);
-  const [active, setActive] = useState<Session | null>(null);
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const active = sessions.find(session => session.id === activeId);
   const [documents, setDocuments] = useState<Document[]>([]);
   const [draft, setDraft] = useState('');
   const [error, setError] = useState('');
+  const [dismissedRunError, setDismissedRunError] = useState('');
   const [status, setStatus] = useState<any>({});
-  const [running, setRunning] = useState(false);
-  const [events, setEvents] = useState<RunEvent[]>([]);
-  const [answer, setAnswer] = useState('');
-  const [metrics, setMetrics] = useState<any>(null);
-  const [task, setTask] = useState<any>(null);
+  const [savedContext, setSavedContext] = useState<{runId: string; metrics: any; task: any} | null>(null);
   const [context, setContext] = useState<any>(null);
   const [contextBusy, setContextBusy] = useState(false);
   const [settings, setSettings] = useState<SettingsSection | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [sidebar, setSidebar] = useState(() => window.innerWidth > 720);
-  const [approval, setApproval] = useState<any>(null);
-  const [runId, setRunId] = useState('');
-  const [stopping, setStopping] = useState(false);
   const [editMode, setEditMode] = useState<'review' | 'direct'>('review');
   const [fullAccess, setFullAccess] = useState(false);
   const [deleting, setDeleting] = useState<string | null>(null);
@@ -183,14 +180,39 @@ function App() {
 
   const {toasts, push: pushToast, dismiss: dismissToast} = useToasts();
 
-  const stream = useRef<EventSource | null>(null);
+  const selectedId = useRef<string | null>(null);
+  const drafts = useRef(new Map<string, string>());
   const conversationRef = useRef<HTMLElement>(null);
   const bottom = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const docMenuRef = useRef<HTMLDivElement>(null);
-  const lastEvent = useRef(0);
-  const recoveryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const sending = useRef(false);
+  const {runs, watch} = useSessionRuns<Session>(
+    id => api('/sessions/' + id),
+    session => {
+      replaceSession(session);
+      void refreshDocs();
+    },
+  );
+  const run = activeId ? runs[activeId] : undefined;
+  const running = run?.status === 'running';
+  const busyRun = Object.values(runs).some(item => item.status === 'running');
+  const events = run?.events;
+  const answer = run?.answer ?? '';
+  const stopping = run?.stopping;
+  const approval = run?.approval;
+  const isCurrentContext = savedContext?.runId === active?.lastRun?.id;
+  const metrics = run?.metrics ?? (isCurrentContext ? savedContext?.metrics : null);
+  const task = run?.task ?? (isCurrentContext ? savedContext?.task : null);
+  const runError = run?.error || active?.lastRun?.error;
+  const runErrorKey = runError ? (run?.id ?? active?.lastRun?.id) + ':' + runError : '';
+  const visibleError = error || (runErrorKey !== dismissedRunError ? runError : undefined);
+
+  function replaceSession(session: Session) {
+    setSessions(previous => previous.some(item => item.id === session.id)
+      ? previous.map(item => item.id === session.id ? session : item)
+      : [session, ...previous]);
+  }
 
   // Sync theme & system media query listener
   useEffect(() => {
@@ -214,25 +236,17 @@ function App() {
     el.style.height = `${Math.min(el.scrollHeight, 180)}px`;
   }, [draft]);
 
-  // Load persisted context metrics & coverage for active session
+  // Context loaded for one session must never replace another session's metrics.
   useEffect(() => {
     let alive = true;
-    setMetrics(null);
-    setTask(null);
-    if (active?.id) {
-      void api('/sessions/' + active.id + '/context-state')
-        .then(c => {
-          if (alive) {
-            setMetrics(c.metrics);
-            setTask(c.task);
-          }
-        })
-        .catch(() => {});
+    const lastRun = active?.lastRun;
+    if (activeId && lastRun && !running) {
+      void api('/sessions/' + activeId + '/context-state').then(result => {
+        if (alive) setSavedContext({runId: lastRun.id, metrics: result.metrics, task: result.task});
+      }).catch(() => {});
     }
-    return () => {
-      alive = false;
-    };
-  }, [active?.id]);
+    return () => { alive = false; };
+  }, [activeId, active?.lastRun?.id, active?.lastRun?.status, running]);
 
   // Auto-open activity timeline while running
   useEffect(() => {
@@ -251,9 +265,14 @@ function App() {
   async function refresh() {
     try {
       const [s, t] = await Promise.all([api('/sessions'), api('/status')]);
-      setSessions(s.sessions);
+      const listed: Session[] = s.sessions;
+      setSessions(listed);
       setStatus(t);
-      if (!active && s.sessions.length) await select(s.sessions[0].id);
+      for (const session of listed) {
+        const activeRun = session.activeRun ?? (session.lastRun?.status === 'running' ? session.lastRun.id : undefined);
+        if (activeRun) watch(session.id, activeRun, session.lastRun?.startedAt);
+      }
+      if (!selectedId.current && listed.length) select(listed[0]);
     } catch (e) {
       report(e);
     }
@@ -281,46 +300,30 @@ function App() {
     }
   }
 
-  async function select(id: string) {
-    if (running) return;
-    try {
-      const s = await api('/sessions/' + id);
-      setActive(s);
-      setConfirmDeleteId(null);
-      setMetrics(null);
-      setTask(null);
-      setEditMode(s.editMode ?? 'review');
-      setFullAccess(s.fullAccess === true);
-      setContext(null);
-      setEvents([]);
-      setAnswer('');
-      setApproval(null);
-      setStickToBottom(true);
-      setError(s.lastRun?.status === 'interrupted' ? s.lastRun.error || '上次任务中断，请检查 Word' : '');
-      if (window.innerWidth <= 720) setSidebar(false);
-      if (s.activeRun) connect(s.activeRun, s.id);
-    } catch (e) {
-      report(e);
-    }
+  function select(session: Session | null) {
+    const id = session?.id ?? null;
+    if (selectedId.current === id) return;
+    if (selectedId.current) drafts.current.set(selectedId.current, draft);
+    selectedId.current = id;
+    setActiveId(id);
+    setDraft(id ? drafts.current.get(id) ?? '' : '');
+    setConfirmDeleteId(null);
+    setEditMode(session?.editMode ?? 'review');
+    setFullAccess(session?.fullAccess === true);
+    setContext(null);
+    setContextBusy(false);
+    setDocMenuOpen(false);
+    setStickToBottom(true);
+    setError('');
+    if (window.innerWidth <= 720) setSidebar(false);
   }
 
   async function create() {
-    if (running || deleting) return;
+    if (busyRun || deleting) return;
     try {
-      const s = await api('/sessions', 'POST', {});
-      setSessions(v => [s, ...v]);
-      setActive(s);
-      setConfirmDeleteId(null);
-      setEditMode('review');
-      setMetrics(null);
-      setTask(null);
-      setFullAccess(false);
-      setContext(null);
-      setEvents([]);
-      setAnswer('');
-      setError('');
-      setStickToBottom(true);
-      if (window.innerWidth <= 720) setSidebar(false);
+      const session: Session = await api('/sessions', 'POST', {});
+      replaceSession(session);
+      select(session);
       requestAnimationFrame(() => textareaRef.current?.focus());
     } catch (e) {
       report(e);
@@ -328,7 +331,7 @@ function App() {
   }
 
   async function removeSession(session: Session) {
-    if (running || deleting || sending.current) return;
+    if (busyRun || deleting || sending.current) return;
     setDeleting(session.id);
     setConfirmDeleteId(null);
     try {
@@ -336,20 +339,8 @@ function App() {
       const remaining = sessions.filter(s => s.id !== session.id);
       setSessions(remaining);
       pushToast('success', '会话已删除', session.title || '新的文档会话');
-      if (active?.id === session.id) {
-        stream.current?.close();
-        stream.current = null;
-        if (recoveryTimer.current) clearTimeout(recoveryTimer.current);
-        setActive(null);
-        setEvents([]);
-        setAnswer('');
-        setContext(null);
-        setApproval(null);
-        setDraft('');
-        setRunId('');
-        setError('');
-        if (remaining.length) await select(remaining[0].id);
-      }
+      if (selectedId.current === session.id) select(remaining[0] ?? null);
+      drafts.current.delete(session.id);
     } catch (e) {
       report(e);
     } finally {
@@ -360,17 +351,13 @@ function App() {
   useEffect(() => {
     void refresh();
     void refreshDocs();
-    return () => {
-      stream.current?.close();
-      if (recoveryTimer.current) clearTimeout(recoveryTimer.current);
-    };
   }, []);
 
   // Smart auto-scroll when user hasn't scrolled away
   useEffect(() => {
     if (!stickToBottom) return;
     bottom.current?.scrollIntoView({behavior: running ? 'auto' : 'smooth'});
-  }, [answer, events.length, active?.messages.length, stickToBottom, running]);
+  }, [answer, events?.length, activeId, active?.messages.length, stickToBottom, running]);
 
   function handleConversationScroll() {
     const el = conversationRef.current;
@@ -384,93 +371,17 @@ function App() {
     bottom.current?.scrollIntoView({behavior: 'smooth'});
   }
 
-  function connect(id: string, sessionId: string) {
-    stream.current?.close();
-    if (recoveryTimer.current) clearTimeout(recoveryTimer.current);
-    setStopping(false);
-    lastEvent.current = 0;
-    setRunId(id);
-    setRunning(true);
-    const source = new EventSource('/api/runs/' + id + '/events');
-    stream.current = source;
-
-    source.onmessage = async event => {
-      if (stream.current !== source) return;
-      const entry: RunEvent = JSON.parse(event.data);
-      if (entry.id <= lastEvent.current) return;
-      lastEvent.current = entry.id;
-      setEvents(v => [...v, entry]);
-      if (entry.type === 'run.stopping') setStopping(true);
-      if (entry.type === 'context.metrics') setMetrics(entry.data);
-      if (entry.type === 'context.task') setTask(entry.data);
-      if (entry.type === 'assistant.delta') setAnswer(v => v + entry.data.text);
-      if (entry.type === 'approval.requested') setApproval(entry.data);
-      if (entry.type === 'approval.resolved') {
-        setApproval((current: any) => (current?.id === entry.data.id ? null : current));
-      }
-      if (['run.completed', 'run.failed', 'run.stopped'].includes(entry.type)) {
-        source.close();
-        setRunning(false);
-        setStopping(false);
-        setApproval(null);
-        void refreshDocs();
-        if (recoveryTimer.current) clearTimeout(recoveryTimer.current);
-        if (entry.data.error) setError(entry.data.error);
-        try {
-          const s = await api('/sessions/' + entry.data.sessionId);
-          setActive(s);
-          setAnswer('');
-          setSessions(v => v.map(x => (x.id === s.id ? s : x)));
-        } catch (e) {
-          report(e);
-        }
-      }
-    };
-
-    const recover = async () => {
-      if (stream.current !== source) return;
-      try {
-        const recovered = await api('/sessions/' + sessionId);
-        if (stream.current !== source) return;
-        if (recovered.activeRun === id) {
-          recoveryTimer.current = setTimeout(recover, 2000);
-          return;
-        }
-        source.close();
-        setRunning(false);
-        setStopping(false);
-        setApproval(null);
-        setAnswer('');
-        setActive(recovered);
-        setSessions(v => v.map(s => (s.id === sessionId ? recovered : s)));
-        setError(recovered.lastRun?.error || '任务连接已恢复，请检查最后结果。');
-        void refreshDocs();
-      } catch {
-        if (stream.current === source) recoveryTimer.current = setTimeout(recover, 2000);
-      }
-    };
-
-    source.onopen = () => {
-      if (recoveryTimer.current) clearTimeout(recoveryTimer.current);
-    };
-    source.onerror = () => {
-      if (stream.current !== source) return;
-      setError('进度连接中断，正在检查后台任务状态。');
-      if (recoveryTimer.current) clearTimeout(recoveryTimer.current);
-      recoveryTimer.current = setTimeout(recover, 1000);
-    };
-  }
-
   async function changeRequirements(file?: File) {
-    if (running || uploading || deleting || (!active && !file)) return;
+    if (busyRun || uploading || deleting || (!active && !file)) return;
     setUploading(true);
     setError('');
     try {
       let current = active;
       if (!current) {
-        current = await api('/sessions', 'POST', {});
-        setSessions(items => [current!, ...items]);
-        setActive(current);
+        const created: Session = await api('/sessions', 'POST', {});
+        current = created;
+        replaceSession(created);
+        select(created);
       }
       const path = '/sessions/' + current!.id + '/requirements';
       let requirements: Requirements | undefined;
@@ -488,7 +399,7 @@ function App() {
         await api(path, 'DELETE');
         pushToast('info', '已移除排版要求');
       }
-      setActive(previous => (previous?.id === current!.id ? {...previous, requirements} : previous));
+      setSessions(previous => previous.map(item => item.id === current!.id ? {...item, requirements} : item));
     } catch (err) {
       report(err);
     } finally {
@@ -497,15 +408,17 @@ function App() {
   }
 
   async function send(text = draft, formatRequested = false) {
-    if (!text.trim() || running || deleting || uploading || sending.current) return;
+    if (!text.trim() || busyRun || deleting || uploading || sending.current) return;
     sending.current = true;
     try {
       setError('');
       setStickToBottom(true);
       let s = active;
       if (!s) {
-        s = await api('/sessions', 'POST', {});
-        setSessions(v => [s!, ...v]);
+        const created: Session = await api('/sessions', 'POST', {});
+        s = created;
+        replaceSession(created);
+        if (!selectedId.current) select(created);
       }
       const result = await api('/sessions/' + s!.id + '/messages', 'POST', {
         text,
@@ -513,13 +426,17 @@ function App() {
         fullAccess,
         formatRequested,
       });
-      setActive({...s!, messages: [...s!.messages, {role: 'user', content: text}]});
-      if (text === draft) setDraft('');
-      setMetrics(null);
-      setTask(null);
-      setEvents([]);
-      setAnswer('');
-      connect(result.runId, s!.id);
+      replaceSession({
+        ...s!,
+        activeRun: result.runId,
+        lastRun: {id: result.runId, status: 'running', startedAt: result.startedAt},
+        messages: [...s!.messages, {role: 'user', content: text}],
+      });
+      if (text === draft) {
+        drafts.current.delete(s!.id);
+        if (selectedId.current === s!.id) setDraft('');
+      }
+      watch(s!.id, result.runId, result.startedAt);
     } catch (e) {
       report(e);
     } finally {
@@ -536,12 +453,14 @@ function App() {
     setContextBusy(true);
     try {
       const result = await api('/sessions/' + active.id + '/document-context?view=' + view);
-      setContext({...result, view});
-      setError('');
+      if (selectedId.current === active.id) {
+        setContext({...result, view});
+        setError('');
+      }
     } catch (e) {
-      report(e);
+      if (selectedId.current === active.id) report(e);
     } finally {
-      setContextBusy(false);
+      if (selectedId.current === active.id) setContextBusy(false);
     }
   }
 
@@ -549,9 +468,8 @@ function App() {
     if (!active) return;
     try {
       const updated = await api('/sessions/' + active.id + '/document', 'PUT', {documentId: documentId || null});
-      setActive(updated);
-      setSessions(prev => prev.map(s => (s.id === updated.id ? updated : s)));
-      setContext(null);
+      replaceSession(updated);
+      if (selectedId.current === active.id) setContext(null);
       if (documentId && updated.documentName) {
         pushToast('success', '已绑定 Word 文档', updated.documentName);
       }
@@ -564,7 +482,6 @@ function App() {
     if (!approval) return;
     try {
       await api('/approvals/' + approval.id, 'POST', {approved});
-      setApproval(null);
     } catch (e) {
       report(e);
     }
@@ -621,7 +538,7 @@ function App() {
   // Pair tool.started with tool.completed / tool.failed into clean timeline steps
   const toolSteps = useMemo(() => {
     const map = new Map<string, {id: number; name: string; status: 'running' | 'done' | 'failed'; error?: string}>();
-    for (const ev of events) {
+    for (const ev of events ?? []) {
       if (ev.type === 'tool.started') {
         const key = ev.data.toolCallId || String(ev.id);
         map.set(key, {id: ev.id, name: ev.data.name, status: 'running'});
@@ -645,6 +562,15 @@ function App() {
   }, [events]);
 
   const activeStep = [...toolSteps].reverse().find(s => s.status === 'running') ?? toolSteps.at(-1);
+  const terminalStatus = run?.status ?? active?.lastRun?.status;
+  const durationMs = active?.lastRun?.durationMs ?? metrics?.phases?.totalMs;
+  const completedToolCalls = active?.lastRun?.toolCalls ?? (
+    run?.toolCalls ?? metrics?.tools?.filter((tool: {name: string}) => !tool.name.startsWith('internal:')).length
+  );
+  const terminalLabel = terminalStatus === 'completed' ? '已完成'
+    : terminalStatus === 'stopped' ? '已停止'
+    : terminalStatus === 'failed' ? '执行失败'
+    : '已中断';
 
   // Build Spotlight Command Palette Options
   const commandOptions = useMemo<CommandOption[]>(() => {
@@ -655,7 +581,7 @@ function App() {
         label: '新建文档会话',
         keywords: 'new create session 新建 会话',
         icon: <Plus size={15} />,
-        disabled: running || uploading || !!deleting,
+        disabled: busyRun || uploading || !!deleting,
         onSelect: () => void create(),
       },
       {
@@ -761,7 +687,7 @@ function App() {
       }
     }
 
-    if (active && !running) {
+    if (active && !busyRun) {
       for (const d of visibleDocuments) {
         list.push({
           id: 'doc-' + d.document_id,
@@ -776,24 +702,23 @@ function App() {
       }
     }
 
-    if (!running) {
-      for (const s of sessions) {
-        list.push({
-          id: 'session-' + s.id,
-          group: '切换会话',
-          label: s.title || '新的文档会话',
-          subtitle: s.documentName || undefined,
-          keywords: `session 会话 ${s.title} ${s.documentName ?? ''}`,
-          icon: <MessageSquare size={15} />,
-          active: active?.id === s.id,
-          onSelect: () => void select(s.id),
-        });
-      }
+    for (const s of sessions) {
+      list.push({
+        id: 'session-' + s.id,
+        group: '切换会话',
+        label: s.title || '新的文档会话',
+        subtitle: s.documentName || undefined,
+        keywords: `session 会话 ${s.title} ${s.documentName ?? ''}`,
+        icon: <MessageSquare size={15} />,
+        active: active?.id === s.id,
+        onSelect: () => select(s),
+      });
     }
 
     return list;
   }, [
     running,
+    busyRun,
     uploading,
     deleting,
     editMode,
@@ -801,6 +726,7 @@ function App() {
     status.model,
     doc,
     active,
+    draft,
     visibleDocuments,
     sessions,
   ]);
@@ -835,7 +761,7 @@ function App() {
           <button
             type="button"
             className="new-session-btn"
-            disabled={running || uploading || !!deleting}
+            disabled={busyRun || uploading || !!deleting}
             onClick={() => void create()}
           >
             <Plus size={16} />
@@ -865,17 +791,20 @@ function App() {
             sessions.map(s => {
               const isSelected = active?.id === s.id;
               const confirming = confirmDeleteId === s.id;
+              const sessionRunning = runs[s.id]?.status === 'running';
               return (
                 <div key={s.id} className={'session-row ' + (isSelected ? 'selected' : '')}>
                   <button
                     type="button"
-                    disabled={running || uploading || !!deleting}
+                    disabled={!!deleting}
                     className="session-btn"
                     title={s.title || '新的文档会话'}
                     aria-current={isSelected ? 'page' : undefined}
-                    onClick={() => void select(s.id)}
+                    onClick={() => select(s)}
                   >
-                    <MessageSquare size={15} className="session-icon" />
+                    {sessionRunning
+                      ? <Loader2 size={15} className="session-icon session-running-icon spinning" role="img" aria-label="任务执行中" />
+                      : <MessageSquare size={15} className="session-icon" aria-hidden="true" />}
                     <span className="session-meta">
                       <span className="session-title">{s.title || '新的文档会话'}</span>
                       {s.documentName && <span className="session-doc-hint">{s.documentName}</span>}
@@ -887,7 +816,7 @@ function App() {
                       <button
                         type="button"
                         className="session-confirm-btn"
-                        disabled={running || !!deleting}
+                        disabled={busyRun || !!deleting}
                         onClick={() => void removeSession(s)}
                       >
                         删除
@@ -904,7 +833,7 @@ function App() {
                     <button
                       type="button"
                       className="session-delete"
-                      disabled={running || !!deleting}
+                      disabled={busyRun || !!deleting}
                       aria-label={'删除会话：' + (s.title || '新的文档会话')}
                       title="删除会话"
                       onClick={() => setConfirmDeleteId(s.id)}
@@ -985,7 +914,7 @@ function App() {
                   aria-label="当前文档"
                   aria-haspopup="listbox"
                   aria-expanded={docMenuOpen}
-                  disabled={!active || running || uploading || !!deleting}
+                  disabled={!active || busyRun || uploading || !!deleting}
                   onClick={() => setDocMenuOpen(v => !v)}
                 >
                   <span className={'doc-picker-label ' + (doc ? '' : 'muted')}>
@@ -1105,12 +1034,12 @@ function App() {
           </div>
         </div>
 
-        {error && (
+        {visibleError && (
           <div className="inline-alert-wrap">
             <div role="alert" className="inline-alert">
               <AlertCircle size={16} />
-              <span>{error}</span>
-              <button type="button" className="icon-btn" aria-label="关闭提示" onClick={() => setError('')}>
+              <span>{visibleError}</span>
+              <button type="button" className="icon-btn" aria-label="关闭提示" onClick={() => {setError('');setDismissedRunError(runErrorKey)}}>
                 <X size={15} />
               </button>
             </div>
@@ -1202,7 +1131,7 @@ function App() {
                     )
                   )}
 
-                  {toolSteps.length > 0 && (
+                  {running && (
                     <div className={'activity-card ' + (activityOpen ? 'open' : '')}>
                       <button
                         type="button"
@@ -1210,14 +1139,10 @@ function App() {
                         aria-expanded={activityOpen}
                         onClick={() => setActivityOpen(v => !v)}
                       >
-                        {running ? (
-                          <Loader2 size={14} className="spinning" style={{color: 'var(--accent)'}} />
-                        ) : (
-                          <Check size={14} style={{color: 'var(--success)'}} />
-                        )}
+                        <Loader2 size={14} className="spinning" style={{color: 'var(--accent)'}} aria-hidden="true" />
                         <span>
-                          执行过程 · {toolSteps.length} 次工具调用
-                          {activeStep ? ` · ${toolLabel(activeStep.name)}` : ''}
+                          <RunElapsed startedAt={run.startedAt} /> · {run.toolCalls} 次工具调用
+                          {activeStep ? ' · ' + toolLabel(activeStep.name) : ''}
                         </span>
                         <ChevronRight size={14} className="activity-chevron" />
                       </button>
@@ -1244,6 +1169,15 @@ function App() {
                             ))}
                           </div>
                         </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {!running && terminalStatus && terminalStatus !== 'running' && (
+                    <div className="activity-card">
+                      <div className="activity-summary activity-result">
+                        <span>{terminalLabel}，用时 {durationMs === undefined ? '未记录' : formatRunDuration(durationMs)}</span>
+                        <span>{completedToolCalls === undefined ? '工具调用次数未记录' : completedToolCalls + ' 次工具调用'}</span>
                       </div>
                     </div>
                   )}
@@ -1373,7 +1307,7 @@ function App() {
                 className={'composer ' + (dragOver ? 'drag-over' : '')}
                 onDragOver={e => {
                   e.preventDefault();
-                  if (!running && !uploading) setDragOver(true);
+                  if (!busyRun && !uploading) setDragOver(true);
                 }}
                 onDragLeave={() => setDragOver(false)}
                 onDrop={e => {
@@ -1401,7 +1335,7 @@ function App() {
                             className="icon-btn"
                             style={{width: 18, height: 18}}
                             aria-label="移除排版要求"
-                            disabled={running || uploading || !!deleting}
+                            disabled={busyRun || uploading || !!deleting}
                             onClick={() => void changeRequirements()}
                           >
                             <X size={12} />
@@ -1410,7 +1344,7 @@ function App() {
                         <button
                           type="button"
                           className="req-run-btn"
-                          disabled={!doc || running || uploading || !!deleting}
+                          disabled={!doc || busyRun || uploading || !!deleting}
                           onClick={() =>
                             void send(
                               '请按上传的排版规范审查当前文档，修改可处理的排版差异，并列出需要我决定或复核的项目。',
@@ -1455,7 +1389,7 @@ function App() {
                       aria-label="上传排版要求"
                       type="file"
                       accept=".docx,.txt,.md"
-                      disabled={running || uploading || !!deleting}
+                      disabled={busyRun || uploading || !!deleting}
                       onChange={e => {
                         const file = e.currentTarget.files?.[0];
                         e.currentTarget.value = '';
@@ -1476,7 +1410,7 @@ function App() {
                       <input
                         type="checkbox"
                         aria-label="修订模式"
-                        disabled={running || !!deleting}
+                        disabled={busyRun || !!deleting}
                         checked={editMode === 'review'}
                         onChange={e => setEditMode(e.target.checked ? 'review' : 'direct')}
                       />
@@ -1491,7 +1425,7 @@ function App() {
                       <input
                         type="checkbox"
                         aria-label="完全访问权限"
-                        disabled={running || !!deleting}
+                        disabled={busyRun || !!deleting}
                         checked={fullAccess}
                         onChange={e => setFullAccess(e.target.checked)}
                       />
@@ -1514,7 +1448,7 @@ function App() {
                         className="send-circle-btn stop"
                         aria-label="停止任务"
                         title="停止当前任务"
-                        onClick={() => api('/runs/' + runId + '/stop', 'POST', {}).catch(report)}
+                        onClick={() => api('/runs/' + run?.id + '/stop', 'POST', {}).catch(report)}
                       >
                         <Square size={13} fill="currentColor" />
                       </button>
@@ -1524,7 +1458,7 @@ function App() {
                         className="send-circle-btn"
                         aria-label="发送消息"
                         title="发送 (Enter)"
-                        disabled={!draft.trim() || uploading || !!deleting}
+                        disabled={!draft.trim() || busyRun || uploading || !!deleting}
                         onClick={() => void send()}
                       >
                         <ArrowUp size={17} strokeWidth={2.3} />

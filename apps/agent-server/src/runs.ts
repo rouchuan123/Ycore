@@ -7,6 +7,7 @@ export type Approval={id:string;name:string;arguments:Record<string,unknown>};
 /** Owns task lifecycle independently of HTTP connections. */
 export class Run {
   readonly id=randomUUID();
+  readonly startedAt=Date.now();
   readonly controller=new AbortController();
   readonly sessionId:string;
   readonly metrics:RunMetrics;
@@ -14,10 +15,12 @@ export class Run {
   private listeners=new Set<(event:RunEvent)=>void>();
   private pending=new Map<string,(approved:boolean)=>void>();
   terminal=false;
+  toolCalls=0;
   formatRequested=false;
   constructor(sessionId:string){this.sessionId=sessionId;this.metrics=newMetrics(this.id,sessionId)}
   emit(type:string,data:Record<string,unknown>={}){
     if(this.terminal)return;
+    if(type==='tool.started')this.toolCalls++;
     const event:RunEvent={id:this.events.length+1,type,data:{...structuredClone(data),sessionId:this.sessionId}};
     this.events.push(event);
     for(const listener of this.listeners){try{listener(event)}catch{/* A disconnected view cannot stop the task. */}}
