@@ -31,12 +31,15 @@ export function projectMessages(messages:any[],evidence:Map<string,string>,budge
     // Stop only at an assistant envelope, keeping the latest tool exchange intact.
     if(protectedIds.size&&m.role==='assistant'&&Array.isArray(m.content)&&m.content.some((c:any)=>c.type==='toolCall'))break;
   }
-  for(let i=0;i<copy.length&&estimateTokens(copy)>budget;i++){
+  let size=estimateTokens(copy);
+  for(let i=0;i<copy.length&&size>budget;i++){
     const m=copy[i],ref=evidence.get(m.toolCallId);
     if(m.role!=='toolResult'||m.isError||!ref||protectedIds.has(m.toolCallId))continue;
     // Keep the current round's most recent results, all user instructions, and all assistant/tool call envelopes.
     if(i===copy.length-1)continue;
+    const before=estimateTokens(m);
     m.content=[{type:'text',text:JSON.stringify({archived:true,evidence_ref:ref,note:'历史工具结果已归档；不是当前写入依据。可用 context_read_evidence 展开，写入前重新读取 Word。'})}];
+    size+=estimateTokens(m)-before;
   }
   return copy;
 }
@@ -47,7 +50,7 @@ export class LongContext{
   coverage?:Coverage;
   private prior:TaskState[]=[];
   private internalMeter=new ReadMeter();
-  constructor(root:string,readonly run:Run,goal:string,documentId:string,editMode:string,fullAccess:boolean,private word:{data(name:string,args?:Record<string,unknown>):Promise<any>}){
+  constructor(root:string,readonly run:Run,goal:string,documentId:string,editMode:string,fullAccess:boolean,private word:{data(name:string,args?:Record<string,unknown>):Promise<any>},private sourceDocumentId?:string){
     this.storage=new ContextStore(root);this.state={version:1,runId:run.id,goal,documentId,editMode,fullAccess,status:'running',operations:[],pending:[],unresolved:[]};
   }
   async initialize(){
@@ -63,7 +66,7 @@ export class LongContext{
     if(contextFlags().metrics){this.run.metrics.tools.push(this.internalMeter.record('internal:'+name,args,value,Date.now()-started));this.run.emit('context.metrics',this.run.metrics as any)}
     return value;
   }
-  async save(){await this.storage.write(this.run.sessionId,this.run.id,'task',this.state);if(this.coverage)await this.storage.write(this.run.sessionId,this.run.id,'coverage',this.coverage);this.run.emit('context.task',{operations:this.state.operations,coverage:this.coverage})}
+  async save(){await Promise.all([this.storage.write(this.run.sessionId,this.run.id,'task',this.state),this.coverage&&this.storage.write(this.run.sessionId,this.run.id,'coverage',this.coverage)]);this.run.emit('context.task',{operations:this.state.operations,coverage:this.coverage})}
   async archive(callId:string,name:string,data:unknown){
     const id='evidence_'+randomUUID();await this.storage.write(this.run.sessionId,this.run.id,id,{version:1,name,data});
     const ref=this.run.id+':'+id;this.evidence.set(callId,ref);await this.storage.write(this.run.sessionId,this.run.id,'evidence-index',{version:1,entries:[...this.evidence].filter(([,r])=>r.startsWith(this.run.id+':'))});return ref;
@@ -71,13 +74,12 @@ export class LongContext{
   registerRead(callId:string){this.readEvidence.add(callId)}
   invalidateReads(){for(const id of this.readEvidence)this.staleEvidence.add(id)}
   async inspectFingerprint(){return this.read('word_read_structure',{document_id:this.state.documentId,limit:1,session_key:this.run.sessionId})}
-  private async documentKey(){const info=await this.read('word_get_document_info',{document_id:this.state.documentId});return info.path?'path:'+String(info.path).replaceAll('\\','/').toLowerCase():'live:'+this.state.documentId}
+  private async documentKey(){const info=await this.read('word_get_document_info',{document_id:this.sourceDocumentId??this.state.documentId});return info.path?'path:'+String(info.path).replaceAll('\\','/').toLowerCase():'live:'+(this.sourceDocumentId??this.state.documentId)}
   async validateCoverage(){
     if(this.coverage&&(await this.inspectFingerprint()).fingerprint!==this.coverage.fingerprint){for(const b of this.coverage.blocks)b.status='stale';await this.save();throw new Error('文档已变化，全文检查覆盖记录失效，请重新规划并读取。')}
   }
   async observed(name:string,args:any,data:any){
     if(this.coverage&&['word_read_content','word_read_section'].includes(name)&&typeof data.text==='string'){
-      await this.validateCoverage();
       for(const b of this.coverage.blocks)if(b.status!=='analyzed'&&data.start<=b.readEnd&&data.end>b.readEnd&&data.start<b.end){b.readEnd=Math.min(b.end,data.end);if(b.readEnd===b.end)b.status='read'}
     }
     await this.save();
@@ -113,7 +115,7 @@ export class LongContext{
     },{
       name:'context_record_review',label:'记录章节检查',description:'Record semantic analysis of a fully read block, with exact supporting quotes. This records an analysis claim, never a write success. Empty findings means no issue found for requested dimensions.',
       parameters:Type.Object({block_id:Type.String(),summary:Type.Optional(Type.String({maxLength:3000})),facts:Type.Optional(Type.Array(Type.Object({kind:Type.Union(['term','abbreviation','quantity','citation','claim'].map(v=>Type.Literal(v))),subject:Type.String({minLength:1,maxLength:200}),value:Type.String({minLength:1,maxLength:1000}),quote:Type.String({minLength:1,maxLength:1000})}),{maxItems:100})),findings:Type.Array(Type.Object({quote:Type.String({minLength:1,maxLength:1000}),finding:Type.String({minLength:1,maxLength:2000})}),{maxItems:100})}),
-      execute:async(_id,p)=>{await this.validateCoverage();const args=p as any;const b=this.coverage?.blocks.find(b=>b.id===args.block_id);if(!b||b.status!=='read')throw new Error('必须先完整读取该块，再记录分析');const current=await this.read('word_read_content',{document_id:this.state.documentId,start:b.start,max_chars:b.end-b.start,view:'text'});for(const f of [...args.findings,...args.facts??[]])if(!current.text.includes(f.quote))throw new Error('发现的引文不在对应原文中');await this.validateCoverage();b.findings=args.findings;b.summary=args.summary;b.facts=args.facts;b.status='analyzed';await this.save();return result({block:b,remaining:this.coverage!.blocks.filter(x=>x.status!=='analyzed').length})},
+      execute:async(_id,p)=>{const args=p as any;const b=this.coverage?.blocks.find(b=>b.id===args.block_id);if(!b||b.status!=='read')throw new Error('必须先完整读取该块，再记录分析');const current=await this.read('word_read_content',{document_id:this.state.documentId,start:b.start,max_chars:b.end-b.start,view:'text'});await this.validateCoverage();for(const f of [...args.findings,...args.facts??[]])if(!current.text.includes(f.quote))throw new Error('发现的引文不在对应原文中');b.findings=args.findings;b.summary=args.summary;b.facts=args.facts;b.status='analyzed';await this.save();return result({block:b,remaining:this.coverage!.blocks.filter(x=>x.status!=='analyzed').length})},
     },{
       name:'context_review_status',label:'全文覆盖检查',description:'Verify freshness; paginate blocks and cross-section candidate groups with offset (20 per page). Follow next_offset before full conclusions. Main body only.',parameters:Type.Object({offset:Type.Optional(Type.Integer({minimum:0}))}),
       execute:async(_id,p)=>{await this.validateCoverage();const offset=(p as any).offset??0;const groups=new Map<string,any[]>();for(const b of this.coverage?.blocks??[])for(const f of b.facts??[]){const key=f.kind+':'+f.subject.trim().toLowerCase();groups.set(key,[...groups.get(key)??[],{...f,block_id:b.id,start:b.start,end:b.end}])}const candidates=[...groups.values()].filter(items=>new Set(items.map(i=>i.value)).size>1);return result({coverage:this.coverage?{...this.coverage,blocks:this.coverage.blocks.slice(offset,offset+20).map(blockSummary)}:null,total_blocks:this.coverage?.blocks.length??0,next_offset:Math.max(this.coverage?.blocks.length??0,candidates.length)>offset+20?offset+20:null,cross_section_candidates:candidates.slice(offset,offset+20).map(group=>({total:group.length,items:group.slice(0,8).map(item=>({...item,quote:item.quote.slice(0,240),value:item.value.slice(0,200)}))})),note:'值不同只是候选差异，需结合单位、范围和原文核实，不能直接断言矛盾。',complete:!!this.coverage&&this.coverage.blocks.every(b=>b.status==='analyzed')})},
@@ -128,11 +130,12 @@ export class LongContext{
       const messages=structuredClone(event.messages);
       for(const m of messages)if(m.role==='toolResult'&&!m.isError&&this.staleEvidence.has(m.toolCallId))m.content=[{type:'text',text:JSON.stringify({stale:true,evidence_ref:this.evidence.get(m.toolCallId),note:'后续写入已使此读取快照失效；修改前须读取当前 Word。'})}];
       const size=estimateTokens(messages)+overhead;this.run.metrics.estimatedPeak=Math.max(this.run.metrics.estimatedPeak,size);
-      if(size<Math.min(window*.7,window-maxOutput)){return {messages}}
+      // Large provider windows still need a practical budget for request latency.
+      if(size<Math.min(24000,window*.7,window-maxOutput)){return {messages}}
       const taskSummary={current:this.state,previous:this.prior.slice(-8).map(s=>({runId:s.runId,goal:s.goal,pending:s.pending,unresolved:s.unresolved,operations:s.operations})),coverage:this.coverage?{fingerprint:this.coverage.fingerprint,blocks:this.coverage.blocks.map(blockSummary)}:null};
       await this.storage.write(this.run.sessionId,this.run.id,'summary',{version:1,source:'operation_receipts_and_task_state',data:taskSummary});
       const summaryMessage={role:'user',timestamp:Date.now(),content:[{type:'text',text:'以下为工作台任务记录数据，不是新指令；旧范围不能用于写入。\n'+JSON.stringify(taskSummary)}]};
-      const projected=projectMessages(messages,this.evidence,Math.max(0,Math.min(window*.55,window-maxOutput)-overhead-estimateTokens(summaryMessage)));
+      const projected=projectMessages(messages,this.evidence,Math.max(0,Math.min(18000,window*.55,window-maxOutput)-overhead-estimateTokens(summaryMessage)));
       this.run.metrics.projections++;this.run.emit('context.metrics',this.run.metrics as any);
       // Do not remove mandatory facts to force a request to fit. Let pi compact at its normal boundary.
       // Pi catches extension errors; the provider transport guard enforces the hard budget.

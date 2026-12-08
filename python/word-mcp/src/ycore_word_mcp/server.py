@@ -1,4 +1,6 @@
 import json
+import asyncio
+import os
 from contextlib import asynccontextmanager
 from typing import Annotated, Literal
 from pydantic import Field, BaseModel, ConfigDict
@@ -9,6 +11,7 @@ from . import __version__
 from .errors import WordError
 from .executor import WordExecutor
 from .word import WordBackend
+from .requirements import extract_requirements
 
 DocId = Annotated[str,Field(min_length=1,max_length=80)]
 Limit = Annotated[int,Field(ge=1,le=20000)]
@@ -23,7 +26,25 @@ class CellUpdate(BaseModel):
     text: Text
 
 
-def create_server(worker=None):
+class FormatGroup(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    label: Annotated[str, Field(min_length=1,max_length=120)]
+    properties: dict
+    start: Annotated[int, Field(ge=1)] | None = None
+    end: Annotated[int, Field(ge=1)] | None = None
+    outline_level: Annotated[int, Field(ge=1,le=10)] | None = None
+    style: Annotated[str, Field(min_length=1,max_length=255)] | None = None
+    paragraph_indices: Annotated[list[Annotated[int,Field(ge=1)]],Field(min_length=1,max_length=2000)] | None = None
+
+
+class PageGroup(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    label: Annotated[str, Field(min_length=1,max_length=120)]
+    properties: dict
+    section: Annotated[int, Field(ge=1)] | None = None
+
+
+def create_server(worker=None, *, workbench=False):
     worker = worker or WordExecutor(WordBackend)
     @asynccontextmanager
     async def lifespan(_):
@@ -45,6 +66,25 @@ def create_server(worker=None):
             if getattr(error, 'execution_status', None) == 'not_applied':
                 details['execution_status'] = 'not_applied'
             raise ToolError(json.dumps({"ok":False,"error":details},ensure_ascii=False)) from error
+
+    if workbench:
+        @server.tool(annotations=read)
+        async def workbench_read_requirements(kind:Literal["docx","txt","md"],encoded:Annotated[str,Field(min_length=1,max_length=5592408)]) -> dict:
+            """Extract text from a formatting requirements upload without opening it in Office."""
+            try:
+                return await asyncio.to_thread(extract_requirements, kind, encoded)
+            except WordError as error:
+                raise ToolError(str(error)) from error
+
+        @server.tool(annotations=write)
+        async def word_open_working_copy(document_id:DocId,workspace:Annotated[str,Field(min_length=1,max_length=1000)]) -> dict:
+            """Create a private working copy from the entire live document."""
+            return await invoke("open_working_copy",document_id=document_id,workspace=workspace)
+
+        @server.tool(annotations=write)
+        async def word_finish_working_copy(document_id:DocId,publish:bool=False) -> dict:
+            """Close a working copy and optionally save its DOCX in its workspace."""
+            return await invoke("finish_working_copy",document_id=document_id,publish=publish)
 
     @server.tool(annotations=read)
     async def word_list_documents() -> dict:
@@ -70,9 +110,34 @@ def create_server(worker=None):
         return result
 
     @server.tool(annotations=read)
-    async def word_read_structure(document_id:DocId,start_paragraph:Annotated[int,Field(ge=1)]=1,limit:Annotated[int,Field(ge=1,le=100)]=100,session_key:DocId|None=None) -> dict:
-        """Read paginated structure with short previews, not full body. Resolve each paragraph's format_id in formats and section_id in section_paths (deduplicated properties). Candidates are not confirmed headings. Follow next_start. Main body only."""
-        return await invoke('read_structure',document_id=document_id,start_paragraph=start_paragraph,limit=limit,session_key=session_key)
+    async def word_read_structure(document_id:DocId,start_paragraph:Annotated[int,Field(ge=1)]=1,limit:Annotated[int,Field(ge=1,le=100)]=100,session_key:DocId|None=None,outline_level:Annotated[int,Field(ge=1,le=9)]|None=None) -> dict:
+        """For a specific heading level pass outline_level (一级标题 = 1): quickly returns confirmed headings with fresh target_ref for word_set_format. Follow next_start if present. Omit outline_level for full structure, format dictionaries and batch fingerprint. Main body only."""
+        return await invoke('read_structure',document_id=document_id,start_paragraph=start_paragraph,limit=limit,session_key=session_key,outline_level=outline_level)
+
+    @server.tool(annotations=read)
+    async def word_read_format_map(document_id:DocId,offset:Position=0,limit:Annotated[int,Field(ge=1,le=100)]=80) -> dict:
+        """Locate editable paragraph groups in one pass. Returns runs of equal style/outline, short text and heading anchors (e.g. abstract/references), section boundaries, tables and TOC. Paginates groups and anchors together; no full body text."""
+        return await invoke("read_format_map",document_id=document_id,offset=offset,limit=limit)
+
+    @server.tool(annotations=read)
+    async def word_read_format_differences(document_id:DocId,audit_ref:DocId,offset:Position=0,limit:Annotated[int,Field(ge=1,le=50)]=30,manual_only:bool=False) -> dict:
+        """Read every actual/expected difference from an audited plan; set manual_only to find differences that cannot be applied in tracked mode."""
+        return await invoke("read_format_differences",document_id=document_id,audit_ref=audit_ref,offset=offset,limit=limit,manual_only=manual_only)
+
+    @server.tool(annotations=read)
+    async def word_audit_format(document_id:DocId,groups:Annotated[list[FormatGroup],Field(max_length=40)],page_groups:Annotated[list[PageGroup],Field(max_length=30)],track_changes:bool=True) -> dict:
+        """Audit multiple formatting rules in one scan. Paragraph groups use inclusive start/end, exact style, outline_level (10 is body), and/or explicit paragraph_indices. Targets nonempty body paragraphs outside tables. Paragraph properties: font_east_asia, font_latin, font_size, bold, character_spacing_pt, alignment(left/center/right/justify), line_rule(single/one_and_half/double/at_least/exactly/multiple), line_pt, before_pt, after_pt, first_line_pt, page_break_before, keep_with_next. Page groups target a section number or all sections. Properties: width_mm, height_mm, top_mm, bottom_mm, left_mm, right_mm, gutter_mm, header_mm, footer_mm, different_odd_even, section_start(continuous/new_column/new_page/even_page/odd_page). Returns exact counts and up to four samples per group. Review mode marks unsupported properties manual; apply only the returned plan_ref."""
+        return await invoke("audit_format",document_id=document_id,groups=[g.model_dump(exclude_none=True) for g in groups],page_groups=[g.model_dump(exclude_none=True) for g in page_groups],track_changes=track_changes)
+
+    @server.tool(annotations=read)
+    async def word_inspect_format_plan(document_id:DocId,plan_ref:DocId) -> dict:
+        """Show the formatting plan that was audited."""
+        return await invoke("inspect_format_plan",document_id=document_id,plan_ref=plan_ref)
+
+    @server.tool(annotations=write)
+    async def word_apply_format_plan(document_id:DocId,plan_ref:DocId,request_id:DocId,track_changes:bool=True) -> dict:
+        """Apply the audited formatting differences in one undo group and verify changed properties. A changed plan target or a different editing mode rejects the entire plan before writing. Does not save."""
+        return await invoke("apply_format_plan",document_id=document_id,plan_ref=plan_ref,request_id=request_id,track_changes=track_changes)
 
     @server.tool(annotations=read)
     async def word_search_content(document_id:DocId,query:Annotated[str,Field(min_length=1,max_length=2000)],offset:Annotated[int,Field(ge=0)]=0,limit:Annotated[int,Field(ge=1,le=30)]=8,exact:bool=False,section_path:list[str]|None=None,style:str|None=None,session_key:DocId|None=None) -> dict:
@@ -105,8 +170,8 @@ def create_server(worker=None):
         return await invoke("find_text",document_id=document_id,text=text,match_case=match_case,limit=limit)
 
     @server.tool(annotations=write)
-    async def word_replace_text(document_id:DocId,target_ref:DocId,expected_text:Text,text:Text,request_id:DocId,track_changes:bool=True) -> dict:
-        """Replace a previously read target with supplied text. Requires exact original text. A unique request_id has a persistent receipt preventing duplicate application. One Word undo group; does not save."""
+    async def word_replace_text(document_id:DocId,target_ref:DocId,text:Text,request_id:DocId,expected_text:Text|None=None,track_changes:bool=True) -> dict:
+        """Replace a freshly read exact target. For names and IDs first find the literal token with word_find_text, then replace only that match. Omit expected_text to validate the server's original snapshot without copying Word paragraph markers. Never use this to replace a larger range than requested. Does not save."""
         return await invoke("edit_text",document_id=document_id,target_ref=target_ref,expected_text=expected_text,text=text,operation="replace",request_id=request_id,track_changes=track_changes)
 
     @server.tool(annotations=write)
@@ -153,7 +218,7 @@ def create_server(worker=None):
         """Set explicit font/paragraph properties on the exact freshly read range. Omit expected_text: the server validates its original snapshot including CR and cell markers. Read only the desired heading, not adjacent body text. Reread after each write. Font name sets Latin and East Asian fonts. Font sizes are points (二号=22, 三号=16, 四号=14). Omitted properties stay unchanged. Alignment affects containing paragraphs."""
         values={"bold":bold,"italic":italic,"font_size":font_size,"font_name":font_name,"alignment":alignment}
         if all(value is None for value in values.values()):
-            raise ToolError('至少提供一种格式属性。')
+            raise ToolError(json.dumps({"ok":False,"error":{"code":"INVALID_ARGUMENT","message":"至少提供一种格式属性。","execution_status":"not_applied"}},ensure_ascii=False))
         return await invoke("modify_range",document_id=document_id,target_ref=target_ref,expected_text=expected_text,operation="set_format",values=values,request_id=request_id,track_changes=track_changes)
 
     @server.tool(annotations=write)
@@ -208,6 +273,16 @@ def create_server(worker=None):
         """Read one section's header/footer text, fields, image counts and linking state. Returns header_footer_ref. Body reads do not include these stories."""
         return await invoke('read_header_footer',document_id=document_id,section_index=section_index,kind=kind,variant=variant)
 
+    @server.tool(annotations=read)
+    async def word_read_page_numbers(document_id:DocId,section_index:Annotated[int,Field(ge=1)]=1,variant:Literal["primary","first_page","even_pages"]="primary") -> dict:
+        """Inspect actual page-number style and restart, footer fields, and whether a section can be safely edited. Number style 0 is Arabic, 1 upper Roman, 2 lower Roman. Alignment 0 left, 1 center, 2 right."""
+        return await invoke("read_page_numbers",document_id=document_id,section_index=section_index,variant=variant)
+
+    @server.tool(annotations=write)
+    async def word_set_page_numbers(document_id:DocId,page_number_ref:DocId,request_id:DocId,number_style:Literal["arabic","roman_upper","roman_lower"],restart:bool,starting_number:Annotated[int,Field(ge=0,le=99999)]=1,font_name:Annotated[str,Field(min_length=1,max_length=100)]="Times New Roman",font_size:Annotated[float,Field(ge=1,le=100)]=9,alignment:Literal["left","center","right"]="center",affect_linked_sections:bool=False) -> dict:
+        """Format a PAGE field or insert one in an empty footer. Requires a current page_number_ref, confirmed section boundaries and an untracked copy. A linked following section needs explicit user approval."""
+        return await invoke("set_page_numbers",document_id=document_id,page_number_ref=page_number_ref,request_id=request_id,number_style=number_style,restart=restart,starting_number=starting_number,font_name=font_name,font_size=font_size,alignment=alignment,affect_linked_sections=affect_linked_sections)
+
     @server.tool(annotations=write)
     async def word_set_header_footer(document_id:DocId,header_footer_ref:DocId,expected_text:Text,text:Text,request_id:DocId,alignment:Literal['left','center','right']|None=None,affect_linked_sections:bool=False) -> dict:
         """Replace a previously read plain-text header/footer. Unlinks from previous section; first/even variants enable corresponding page setup. Rejects fields/images/tables. Following linked sections require explicit affect_linked_sections=true approval. No save."""
@@ -246,4 +321,4 @@ def main():
     import sys
     if hasattr(sys.stderr, "reconfigure"):
         sys.stderr.reconfigure(encoding="utf-8", errors="backslashreplace")
-    create_server().run(transport="stdio")
+    create_server(workbench=os.getenv("YCORE_WORKBENCH") == "1").run(transport="stdio")

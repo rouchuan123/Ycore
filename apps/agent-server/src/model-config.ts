@@ -45,6 +45,40 @@ export class ModelConfiguration {
       error:runtime.getError(),
     };
   }
+  async select(provider:string,model:string):Promise<Settings>{
+    const runtime=await this.models();
+    if(!runtime.getModels(provider).some(entry=>entry.id===model))throw new Error('请选择已保存配置中的模型');
+    if(provider===CHATGPT_PROVIDER){
+      if(!runtime.isUsingOAuth(provider))throw new Error('请先登录 ChatGPT');
+      return {provider,model,mode:'catalog'};
+    }
+    const config=await this.store.read<{providers:Record<string,{baseUrl?:string;api?:Settings['api']}>}>('models.json',{providers:{}});
+    const connection=Object.hasOwn(config.providers,provider)?config.providers[provider]:undefined;
+    if(!connection?.baseUrl||!runtime.hasConfiguredAuth(provider))throw new Error('请先保存第三方配置和凭据');
+    return {provider,model,mode:'custom',baseUrl:connection.baseUrl,api:connection.api??'openai-completions'};
+  }
+  async deleteConnection(provider:string){
+    if(this.busy)throw new Error('请先完成或取消供应商登录');
+    const current=await this.store.settings();
+    if(provider===CHATGPT_PROVIDER){
+      await this.logout(provider);
+    }else{
+      const config=await this.store.read<{providers:Record<string,unknown>}>('models.json',{providers:{}});
+      if(!Object.hasOwn(config.providers,provider))throw new Error('连接不存在');
+      const next=structuredClone(config);
+      delete next.providers[provider];
+      await this.store.write('models.json',next);
+      try{
+        await this.credentials.delete(provider);
+      }catch(error){
+        await this.store.write('models.json',config);
+        throw error;
+      }
+      this.runtime=undefined;
+      this.discoveries.clear();
+    }
+    if(current.provider===provider)await this.store.write('settings.json',{provider:'',model:''});
+  }
   async refresh(provider:string){
     if(provider!==CHATGPT_PROVIDER)throw new Error('第三方接口请使用获取模型列表');
     const runtime=await this.models();

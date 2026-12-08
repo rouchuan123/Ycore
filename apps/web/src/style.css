@@ -20,3 +20,14 @@
 .context-stats summary { cursor: pointer; }
 .context-stats p { margin: 6px 0; }
 .change-preview ul { max-height: 200px; overflow: auto; }
+
+.requirements-bar{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:0 0 8px;color:inherit;font-size:13px}
+.requirements-picker,.document-download{display:inline-flex;align-items:center;gap:6px;color:inherit;font-weight:600}
+.requirements-picker{position:relative;cursor:pointer;padding:4px 0}
+.requirements-picker input{position:absolute;inset:0;width:100%;opacity:0;cursor:inherit}
+.requirements-picker:focus-within{outline:2px solid currentColor;outline-offset:3px}
+.requirements-picker:has(input:disabled){opacity:.5;cursor:default}
+.requirements-name{overflow-wrap:anywhere}
+.requirements-bar button:not(.icon){padding:4px 8px;border:1px solid currentColor;border-radius:6px;background:transparent;color:inherit;cursor:pointer}
+.requirements-bar button:disabled{opacity:.5;cursor:default}
+.document-download{margin-top:8px;text-decoration:underline;text-underline-offset:3px}

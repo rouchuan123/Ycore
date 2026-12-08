@@ -1,3 +1,6 @@
+import {open} from 'node:fs/promises';
+import {randomUUID} from 'node:crypto';
+import {join} from 'node:path';
 import Fastify from 'fastify';
 import {Store, type SessionRecord, type Settings} from './store.js';
 import {Run} from './runs.js';
@@ -73,6 +76,20 @@ export async function createApp(store:Store,word:Documents,agent:AgentRuntime){
   };
   const providerSchema={type:'string',minLength:1,maxLength:100};
   const connectionProperties={provider:providerSchema,model:{type:'string',maxLength:200},apiKey:{type:'string',minLength:1,maxLength:8192},baseUrl:{type:'string',minLength:1,maxLength:2000},mode:{type:'string',enum:['catalog','custom']},api:{type:'string',enum:['openai-completions','openai-responses','anthropic-messages']},contextWindow:{type:'integer',minimum:1024,maximum:10000000},maxTokens:{type:'integer',minimum:1,maximum:1000000}};
+  app.post<{Body:{provider:string;model:string}}>('/api/models/select',{
+    schema:{body:{type:'object',required:['provider','model'],additionalProperties:false,
+      properties:{provider:providerSchema,model:{type:'string',minLength:1,maxLength:200}}}},
+  },async request=>updateModels(async()=>{
+    const settings=await models().select(request.body.provider,request.body.model);
+    await store.write('settings.json',settings);
+    return {ok:true};
+  }));
+  app.delete<{Params:{provider:string}}>('/api/models/connections/:provider',{
+    schema:{params:{type:'object',required:['provider'],properties:{provider:providerSchema}}},
+  },async request=>updateModels(async()=>{
+    await models().deleteConnection(request.params.provider);
+    return {ok:true};
+  }));
   app.post<{Body:Settings&{apiKey?:string}}>('/api/models/discover',{
     schema:{body:{type:'object',required:['provider','baseUrl'],additionalProperties:false,properties:connectionProperties}},
   },async request=>updateModels(()=>models().discover(request.body,request.body.apiKey)));
@@ -107,6 +124,51 @@ export async function createApp(store:Store,word:Documents,agent:AgentRuntime){
       return {ok:true};
     }finally{editing.delete(id)}
   });
+  app.put<{Params:{id:string};Body:{name:string;encoded:string}}>('/api/sessions/:id/requirements',{
+    bodyLimit:6*1024*1024,
+    schema:{body:{type:'object',required:['name','encoded'],additionalProperties:false,
+      properties:{name:{type:'string',minLength:1,maxLength:255},encoded:{type:'string',minLength:1,maxLength:5592408}}}},
+  },async request=>{
+    const {id}=request.params;idle(id);editing.add(id);
+    try{
+      const s=await store.get(id);
+      const name=request.body.name.normalize('NFC');
+      const kind=name.match(/\.(docx|txt|md)$/i)?.[1].toLowerCase();
+      if(!kind||/[\\/\x00-\x1f]/.test(name))throw new Error('请选择 DOCX、TXT 或 Markdown 排版要求文件');
+      const extracted=await word.data('workbench_read_requirements',{kind,encoded:request.body.encoded}) as {text:string};
+      if(!extracted.text?.trim())throw new Error('排版要求文件没有可读取的文字');
+      const previous=s.requirements;
+      const requirements={id:randomUUID(),name};
+      await contextStore.putRequirements(id,requirements.id,extracted.text);
+      try{s.requirements=requirements;await store.save(s)}
+      catch(error){await contextStore.removeRequirements(id,requirements.id);throw error}
+      if(previous)await contextStore.removeRequirements(id,previous.id).catch(()=>{});
+      return requirements;
+    }finally{editing.delete(id)}
+  });
+  app.delete<{Params:{id:string}}>('/api/sessions/:id/requirements',async request=>{
+    const {id}=request.params;idle(id);editing.add(id);
+    try{
+      const s=await store.get(id),previous=s.requirements;
+      if(previous){
+        delete s.requirements;await store.save(s);
+        await contextStore.removeRequirements(id,previous.id).catch(()=>{});
+      }
+      return {ok:true};
+    }finally{editing.delete(id)}
+  });
+  app.get<{Params:{id:string;artifactId:string}}>('/api/sessions/:id/downloads/:artifactId',async(request,reply)=>{
+    const {id,artifactId}=request.params;
+    const s=await store.get(id);
+    const artifact=s.messages.find(m=>m.role==='assistant'&&m.download?.id===artifactId)?.download;
+    if(!artifact)return reply.code(404).send({error:{message:'下载文件不存在'}});
+    const path=join(contextStore.path(id,'runs',artifact.id),'result.docx');
+    const file=await open(path,'r').catch(()=>null);
+    if(!file)return reply.code(404).send({error:{message:'下载文件不存在'}});
+    reply.header('Content-Disposition',"attachment; filename=ycore-result.docx; filename*=UTF-8''"+encodeURIComponent(artifact.name).replace(/['()*]/g,c=>'%'+c.charCodeAt(0).toString(16)));
+    reply.header('Cache-Control','no-store');
+    return reply.type('application/vnd.openxmlformats-officedocument.wordprocessingml.document').send(file.createReadStream());
+  });
   app.get('/api/documents',async()=>word.data('word_list_documents'));
   app.get<{Params:{id:string};Querystring:{view?:'selection'|'body'|'checks'}}>('/api/sessions/:id/document-context',{
     schema:{querystring:{type:'object',additionalProperties:false,properties:{view:{type:'string',enum:['selection','body','checks']}}}},
@@ -140,8 +202,8 @@ export async function createApp(store:Store,word:Documents,agent:AgentRuntime){
       await store.write('settings.json',settings);return {ok:true};
     });
   });
-  app.post<{Params:{id:string};Body:{text:string;editMode?:'review'|'direct';fullAccess?:boolean}}>('/api/sessions/:id/messages',{
-    schema:{body:{type:'object',required:['text'],additionalProperties:false,properties:{text:{type:'string',minLength:1,maxLength:100000},editMode:{type:'string',enum:['review','direct']},fullAccess:{type:'boolean'}}}},
+  app.post<{Params:{id:string};Body:{text:string;editMode?:'review'|'direct';fullAccess?:boolean;formatRequested?:boolean}}>('/api/sessions/:id/messages',{
+    schema:{body:{type:'object',required:['text'],additionalProperties:false,properties:{text:{type:'string',minLength:1,maxLength:100000},editMode:{type:'string',enum:['review','direct']},fullAccess:{type:'boolean'},formatRequested:{type:'boolean'}}}},
   },async request=>{
     if(configurationBusy())throw new Error('模型设置或登录正在进行，请稍后重试');
     const id=request.params.id;idle(id);editing.add(id);
@@ -149,17 +211,21 @@ export async function createApp(store:Store,word:Documents,agent:AgentRuntime){
     try{s=await store.get(id)}finally{editing.delete(id)}
     if(configurationBusy())throw new Error('模型设置或登录正在进行，请稍后重试');
     const text=request.body.text.trim();if(!text)throw new Error('请输入消息');
-    const run=new Run(id);runs.set(run.id,run);active.set(id,run.id);
+    if(request.body.formatRequested&&!s.requirements)throw new Error('请先上传排版要求文件');
+    const run=new Run(id);
+    run.formatRequested=request.body.formatRequested===true;
+    runs.set(run.id,run);active.set(id,run.id);
+    const started=performance.now();
     const task=(async()=>{
       try{
         s.editMode=request.body.editMode??s.editMode??'review';
         s.fullAccess=request.body.fullAccess===true;
         s.messages.push({role:'user',content:text});
         s.lastRun={id:run.id,status:'running'};
-        if(s.messages.length===1)s.title=cleanSessionTitle(text)||'新的文档会话';
+        if(s.messages.length===1)s.title=cleanSessionTitle(run.formatRequested?s.requirements?.name??text:text)||'新的文档会话';
         await store.save(s);run.emit('run.started');
         await agent.execute(s,text,run);
-        if(!run.controller.signal.aborted&&agent.summarizeTitle){
+        if(!run.controller.signal.aborted&&!run.formatRequested&&agent.summarizeTitle&&s.messages.filter(message=>message.role==='user').length===1){
           try{
             const title=await agent.summarizeTitle(s,run.controller.signal,run);
             if(title&&!run.controller.signal.aborted)s.title=cleanSessionTitle(title)||s.title;
@@ -167,11 +233,13 @@ export async function createApp(store:Store,word:Documents,agent:AgentRuntime){
         }
         s.lastRun={id:run.id,status:run.controller.signal.aborted?'stopped':'completed'};
         await store.save(s);
+        run.metrics.phases!.totalMs=Math.round(performance.now()-started);
         run.finish(run.controller.signal.aborted?'run.stopped':'run.completed');
       }catch(error){
         const message=error instanceof Error?error.message:'任务失败';
         s.lastRun={id:run.id,status:run.controller.signal.aborted?'stopped':'failed',error:message};
         try{await store.save(s)}catch{/* Preserve the execution failure if storage also failed. */}
+        run.metrics.phases!.totalMs=Math.round(performance.now()-started);
         run.finish(run.controller.signal.aborted?'run.stopped':'run.failed',message);
       }finally{await contextStore.write(id,run.id,'metrics',run.metrics).catch(()=>{});active.delete(id)}
     })();

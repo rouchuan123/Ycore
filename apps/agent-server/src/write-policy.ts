@@ -10,6 +10,7 @@ export function confirmedNotApplied(content:Array<{text:string}>):boolean{
 /** Per-turn gate: a rejection cannot be bypassed by changing the tool or arguments. */
 export class WritePolicy {
   private reason?:string;
+  get blocked(){return this.reason}
   private pending=new Set<Promise<unknown>>();
   async authorize(run:Run,name:string,args:Record<string,unknown>,fullAccess=false){
     if(this.reason)throw new Error(this.reason);

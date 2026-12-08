@@ -35,6 +35,17 @@ export class ContextStore{
       }}catch(e){if((e as NodeJS.ErrnoException).code!=='ENOENT')throw e}
     }
   }
+  async putRequirements(sessionId:string,id:string,text:string){
+    const directory=this.path(sessionId,'requirements');
+    await mkdir(directory,{recursive:true});
+    await writeFile(join(directory,safe(id)+'.txt'),text,{encoding:'utf8',flag:'wx'});
+  }
+  async getRequirements(sessionId:string,id:string){
+    return readFile(join(this.path(sessionId,'requirements'),safe(id)+'.txt'),'utf8');
+  }
+  async removeRequirements(sessionId:string,id:string){
+    await rm(join(this.path(sessionId,'requirements'),safe(id)+'.txt'),{force:true});
+  }
   async flush(sessionId:string){const base=this.path(sessionId);await Promise.all([...ContextStore.writes].filter(([path])=>path.startsWith(base+ '\\')||path.startsWith(base+'/')).map(([,task])=>task.catch(()=>{})))}
   async delete(sessionId:string){await this.flush(sessionId);await rm(this.path(sessionId),{recursive:true,force:true,maxRetries:5,retryDelay:100})}
 }

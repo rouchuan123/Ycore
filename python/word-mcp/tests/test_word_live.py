@@ -92,6 +92,7 @@ def test_unsaved_selection_pagination_and_identity(tmp_path):
         with pytest.raises(WordError) as conflict:
             backend.edit_text(key,stale["target_ref"],stale["text"],"不应写入","replace","stale-edit",False)
         assert conflict.value.code == "STALE_TARGET"
+        assert conflict.value.execution_status == "not_applied"
         assert backend.list_styles(key)["styles"]
         insert_target = backend.find_text(key,"尚未保存")["matches"][0]
         backend.edit_text(key,insert_target["target_ref"],insert_target["text"],"插入验证","insert_before","insert-test",False)
@@ -104,6 +105,11 @@ def test_unsaved_selection_pagination_and_identity(tmp_path):
         backend.modify_range(key,heading_range["target_ref"],heading_range["text"],"apply_style",
                              {"style":heading_style},"style-test",False)
         assert int(doc.Paragraphs.Item(1).OutlineLevel) == 1
+        headings = backend.read_structure(key, outline_level=1)["headings"]
+        assert [heading["index"] for heading in headings] == [1]
+        exact = backend.find_text(key,"用户已经修改")["matches"][0]
+        receipt = backend.edit_text(key,exact["target_ref"],None,"用户已经修改（验证）","replace","snapshot-edit",False)
+        assert receipt["execution_status"] == "applied"
         doc.Paragraphs.Item(2).Style = doc.Styles.Item(-4)
         assert any(item["code"]=="HEADING_LEVEL_GAP" for item in backend.check_document(key)["findings"])
         doc.Undo(1)
