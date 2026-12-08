@@ -2,7 +2,7 @@
   "name": "ycore-workbench",
   "private": true,
   "type": "module",
-  "workspaces": ["apps/*", "packages/*"],
+  "workspaces": ["apps/*"],
   "scripts": {
     "dev": "npm run dev --workspace @ycore/agent-server",
     "build": "npm run build --workspace @ycore/web && npm run build --workspace @ycore/agent-server",

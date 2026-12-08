@@ -9,7 +9,7 @@ import {createApp} from './app.js';
 
 const root=resolve(fileURLToPath(new URL('../../../',import.meta.url)));
 const data=process.env.YCORE_DATA_DIR??join(root,'.ycore-web');
-const store=new Store(data);await store.init();
+const store=new Store(data);
 const word=new WordClient(root);
 const app=await createApp(store,word,new PiRuntime(store,word));
 const web=join(root,'apps','web','dist');

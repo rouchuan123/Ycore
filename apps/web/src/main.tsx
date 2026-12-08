@@ -56,7 +56,6 @@ type Document = {
   name: string;
   path: string | null;
   saved: boolean;
-  read_only: boolean;
   visible?: boolean;
 };
 type RunEvent = {id: number; type: string; data: any};
@@ -83,7 +82,6 @@ const TOOL_LABELS: Record<string, string> = {
   word_apply_format_plan: '应用排版差异',
   word_read_structure: '读取文档结构',
   word_prepare_format_batch: '准备批量排版',
-  word_inspect_format_batch: '核对批量范围',
   word_apply_format_batch: '批量设置格式',
   word_search_content: '检索文档',
   word_read_section: '读取章节',
@@ -145,7 +143,6 @@ function applyThemeToDom(pref: ThemePref) {
   const dark =
     pref === 'dark' || (pref === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
   document.documentElement.dataset.theme = dark ? 'dark' : 'light';
-  document.documentElement.dataset.themePref = pref;
 }
 
 function App() {
@@ -662,7 +659,6 @@ function App() {
         id: 'new-session',
         group: '工作台指令',
         label: '新建文档会话',
-        shortcut: 'Ctrl+N',
         keywords: 'new create session 新建 会话',
         icon: <Plus size={15} />,
         disabled: running || uploading || !!deleting,

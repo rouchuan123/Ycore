@@ -1,4 +1,3 @@
-import React from 'react';
 import {ChevronDown, Layers} from 'lucide-react';
 
 type Usage = {
