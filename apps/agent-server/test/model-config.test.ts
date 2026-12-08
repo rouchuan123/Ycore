@@ -61,6 +61,17 @@ test('custom discovery and real pi probe use unsaved drafts, validate responses 
         assert.equal((await restored.probeModel(settings)).ok,true);assert.equal(auth,'Bearer saved-test-secret');
       }finally{await restored.close()}
       assert.equal((await readFile(join(root,'credentials.json'),'utf8')).includes('saved-test-secret'),false);
+      const second={...settings,provider:'second-provider',model:'other-model'};
+      await service.configure(second,'second-secret');
+      fail=true;
+      assert.equal((await service.select(settings.provider,'other-model')).model,'other-model');
+      assert.equal((await service.select(second.provider,'test-model')).provider,second.provider);
+      await store.write('settings.json',await service.select(settings.provider,'test-model'));
+      await service.deleteConnection(settings.provider);
+      assert.deepEqual(await store.settings(),{provider:'',model:''});
+      assert.deepEqual((await service.catalog()).connections.map(connection=>connection.id),[second.provider]);
+      assert.equal(await new Credentials(store).read(settings.provider),undefined);
+      assert.equal((await service.select(second.provider,'test-model')).model,'test-model');
     }
   }finally{await service.close();server.closeAllConnections();await new Promise<void>(resolve=>server.close(()=>resolve()));await rm(root,{recursive:true,force:true})}
 });
@@ -100,7 +111,10 @@ test('ChatGPT login bridges prompt steps, cancels callback-raced prompts and per
     assert.equal((await readFile(join(root,'credentials.json'),'utf8')).includes('fake-rotated'),false);
     cancelOnly=true;const next=await service.startLogin(CHATGPT_PROVIDER,'oauth');await waitFor(()=>!!service.loginState(next!.id)?.prompt);
     service.cancelLogin(next!.id);await waitFor(()=>!service.busy);assert.equal(service.loginState(next!.id)?.status,'cancelled');
-    await service.logout(CHATGPT_PROVIDER);assert.equal(await vault.read(CHATGPT_PROVIDER),undefined);
+    await store.write('settings.json',{provider:CHATGPT_PROVIDER,model:'test',mode:'catalog'});
+    await service.deleteConnection(CHATGPT_PROVIDER);
+    assert.equal(await vault.read(CHATGPT_PROVIDER),undefined);
+    assert.deepEqual(await store.settings(),{provider:'',model:''});
   }finally{await service.close();await rm(root,{recursive:true,force:true})}
 });
 

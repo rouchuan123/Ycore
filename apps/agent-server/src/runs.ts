@@ -15,6 +15,7 @@ export class Run {
   private listeners=new Set<(event:RunEvent)=>void>();
   private pending=new Map<string,PendingApproval>();
   terminal=false;
+  formatRequested=false;
   constructor(sessionId:string){this.sessionId=sessionId;this.metrics=newMetrics(this.id,sessionId)}
   emit(type:string,data:Record<string,unknown>={}){
     if(this.terminal)return;

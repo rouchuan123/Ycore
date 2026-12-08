@@ -8,9 +8,11 @@ from .errors import WordError, translate_error
 
 from .layout import LayoutTools
 from .context_tools import ContextTools
+from .copies import CopyTools
+from .format_plan import FormatPlanTools
 
 
-class WordBackend(ContextTools, LayoutTools):
+class WordBackend(ContextTools, LayoutTools, CopyTools, FormatPlanTools):
     def __init__(self):
         if sys.platform != "win32":
             raise WordError("UNSUPPORTED_PLATFORM", "需要 Windows 和桌面 Microsoft Word。")
@@ -20,6 +22,8 @@ class WordBackend(ContextTools, LayoutTools):
         self.client = win32com.client
         self.com.CoInitializeEx(self.com.COINIT_APARTMENTTHREADED)
         self.documents = {}
+        self.working_copies = {}
+        self.format_plans = {}
         self.targets = {}
         self.revisions = {}
         self.layout_refs = {}
@@ -30,6 +34,11 @@ class WordBackend(ContextTools, LayoutTools):
         self.com.PumpWaitingMessages()
 
     def close(self):
+        for copy_id in list(self.working_copies):
+            try:
+                self.finish_working_copy(copy_id)
+            except Exception:
+                pass
         self.targets.clear()
         self.revisions.clear()
         self.documents.clear()
@@ -84,6 +93,8 @@ class WordBackend(ContextTools, LayoutTools):
                 for i in range(1, int(app.Documents.Count) + 1):
                     doc = app.Documents.Item(i)
                     identity = self.identity(doc)
+                    if any(self.identity(copy[0]) == identity for copy in self.working_copies.values()):
+                        continue
                     key = next((k for k, v in self.documents.items() if v[0] == identity), None)
                     current[key or "doc_" + uuid4().hex] = (identity, doc)
                 if int(app.ProtectedViewWindows.Count):
@@ -91,10 +102,12 @@ class WordBackend(ContextTools, LayoutTools):
             except (AttributeError, self.com.com_error):
                 warnings.append("WORD_INSTANCE_DISCONNECTED")
         self.documents = current
-        self.targets = {k:v for k,v in self.targets.items() if v["document_id"] in current}
+        self.targets = {k:v for k,v in self.targets.items() if v["document_id"] in current or v["document_id"] in self.working_copies}
         return warnings
 
     def document(self, document_id):
+        if document_id in self.working_copies:
+            return self.working_copies[document_id][0]
         self.refresh()
         if document_id not in self.documents:
             raise WordError("DOCUMENT_NOT_FOUND", "文档已关闭或 ID 失效，请重新列出文档。")
@@ -133,11 +146,20 @@ class WordBackend(ContextTools, LayoutTools):
 
     def get_selection(self, document_id, max_chars=10000):
         doc = self.document(document_id)
-        selection = doc.Application.Selection
-        if self.identity(selection.Document) != self.identity(doc):
-            raise WordError("SELECTION_IN_OTHER_DOCUMENT", "选区属于其他文档，请在目标文档中选择内容。")
-        rng = selection.Range.Duplicate
-        start,end = int(rng.Start),int(rng.End)
+        if document_id in self.working_copies:
+            selected = self.working_copies[document_id][2]
+            if selected is None:
+                raise WordError("SELECTION_IN_OTHER_DOCUMENT", "创建副本时原文档没有活动选区。")
+            start, end = selected
+            if end > int(doc.Content.End):
+                raise WordError("STALE_TARGET", "原始选区已无法映射到修改后的副本。")
+            rng = doc.Range(start, end)
+        else:
+            selection = doc.Application.Selection
+            if self.identity(selection.Document) != self.identity(doc):
+                raise WordError("SELECTION_IN_OTHER_DOCUMENT", "选区属于其他文档，请在目标文档中选择内容。")
+            rng = selection.Range.Duplicate
+            start,end = int(rng.Start),int(rng.End)
         rng.SetRange(start,min(end,start+max_chars))
         return {"ok":True,"document_id":document_id,"selection_start":start,"selection_end":end,
                 "collapsed":start==end, **self.range_data(document_id,rng),
@@ -170,7 +192,7 @@ class WordBackend(ContextTools, LayoutTools):
         if entry is None or entry["document_id"] != document_id:
             raise WordError("STALE_TARGET", "目标引用已失效，请重新读取目标。")
         rng = entry["range"].Duplicate
-        if str(rng.Text or "") != entry["text"] or entry["text"] != expected_text:
+        if str(rng.Text or "") != entry["text"] or (expected_text is not None and entry["text"] != expected_text):
             raise WordError("STALE_TARGET", "原文已改变，请重新读取后再修改。")
         return rng
 
@@ -215,6 +237,7 @@ class WordBackend(ContextTools, LayoutTools):
             if recording:
                 getattr(self,'format_batches',{}).clear()
                 getattr(self,'context_index_fingerprints',{}).clear()
+                getattr(self,'structure_pages',{}).clear()
             cleanup_errors = []
             def cleanup(action):
                 try:
@@ -345,9 +368,13 @@ class WordBackend(ContextTools, LayoutTools):
             raise WordError("INVALID_ARGUMENT", "不支持的文字操作。")
         doc = self.document(document_id)
         with self.mutation(doc,"YCore: " + operation,track_changes):
-            rng = self.target(document_id,target_ref,expected_text)
-            if "\x07" in str(rng.Text or ""):
-                raise WordError("UNSUPPORTED_STRUCTURE", "目标跨越表格单元格边界，请缩小范围。")
+            try:
+                rng = self.target(document_id,target_ref,expected_text)
+                if "\x07" in str(rng.Text or ""):
+                    raise WordError("UNSUPPORTED_STRUCTURE", "目标跨越表格单元格边界，请缩小范围。")
+            except WordError as error:
+                error.execution_status = "not_applied"
+                raise
             # A recorded but unfinished operation is never automatically repeated.
             self.operations[request_id] = {"fingerprint":fingerprint}
             normalized = text.replace("\r\n","\r").replace("\n","\r")

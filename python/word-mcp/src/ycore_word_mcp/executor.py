@@ -29,7 +29,7 @@ class WordExecutor:
             except Full:
                 raise WordError("WORD_BUSY", "操作队列已满。") from None
         try:
-            context_methods={'read_structure','search_content','read_section','prepare_format_batch','inspect_format_batch','apply_format_batch'}
+            context_methods={'open_working_copy','finish_working_copy','read_format_map','read_format_differences','audit_format','inspect_format_plan','apply_format_plan','read_structure','search_content','read_section','prepare_format_batch','inspect_format_batch','apply_format_batch'}
             timeout=max(self.timeout,120) if method in context_methods else self.timeout
             return await asyncio.wait_for(asyncio.wrap_future(future), timeout)
         except TimeoutError:

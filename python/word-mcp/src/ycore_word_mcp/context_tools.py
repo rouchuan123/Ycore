@@ -35,24 +35,39 @@ def rank_rows(rows, query):
 
 
 class ContextTools:
+    def structure_revision(self, doc):
+        """Use live formatted content when the Office host can serialize it."""
+        try:
+            xml = doc.Content.WordOpenXML
+            if isinstance(xml, str) and '</w:document>' in xml:
+                return digest(xml)
+        except Exception:
+            pass
+        return None
+
     def structure_rows(self, doc):
         rows, path = [], []
         for index, p in enumerate(doc.Content.Paragraphs, 1):
             r = p.Range
             text = str(r.Text or '')
             level = int(p.OutlineLevel)
+            font = r.Font
+            formatting = p.Format
+            style = r.Style
+            size = float(font.Size)
+            bold = int(font.Bold)
             heading = 1 <= level <= 9
             if heading:
                 path = [x for x in path if x[0] < level] + [(level, text.strip()[:120])]
-            candidate = not heading and (bool(re.match(r'^\s*(\d+(?:\.\d+)*[\s、.]|第.{1,12}[章节])', text)) or (len(text.strip()) < 100 and (r.Font.Bold == -1 or 14 <= float(r.Font.Size) <= 72)))
+            candidate = not heading and (bool(re.match(r'^\s*(\d+(?:\.\d+)*[\s、.]|第.{1,12}[章节])', text)) or (len(text.strip()) < 100 and (bold == -1 or 14 <= size <= 72)))
             rows.append({'index': index, 'start': int(r.Start), 'end': int(r.End), 'text': text,
-                         'style': str(r.Style.NameLocal) if r.Style is not None else None, 'outline_level': level,
+                         'style': str(style.NameLocal) if style is not None else None, 'outline_level': level,
                          'kind': 'heading' if heading else 'candidate' if candidate else 'paragraph',
                          'section_path': [x[1] for x in path], 'in_table': bool(r.Information(12)),
-                         'font_name': str(r.Font.NameFarEast), 'font_size': float(r.Font.Size),
-                         'bold':int(r.Font.Bold),'italic':int(r.Font.Italic),'alignment':int(p.Format.Alignment),
-                         'line_spacing_rule': int(p.Format.LineSpacingRule), 'line_spacing_pt': float(p.Format.LineSpacing),
-                         'before_pt': float(p.Format.SpaceBefore), 'after_pt': float(p.Format.SpaceAfter)})
+                         'font_name': str(font.NameFarEast), 'font_size': size,
+                         'bold':bold,'italic':int(font.Italic),'alignment':int(formatting.Alignment),
+                         'line_spacing_rule': int(formatting.LineSpacingRule), 'line_spacing_pt': float(formatting.LineSpacing),
+                         'before_pt': float(formatting.SpaceBefore), 'after_pt': float(formatting.SpaceAfter)})
         return rows
 
     def context_snapshot(self, document_id, session_key=None):
@@ -77,8 +92,35 @@ class ContextTools:
                     pass  # Persistence is optional; this result still comes from live Word.
         return doc, rows, fingerprint
 
-    def read_structure(self, document_id, start_paragraph=1, limit=100, session_key=None):
-        _, rows, fingerprint = self.context_snapshot(document_id,session_key)
+    def read_structure(self, document_id, start_paragraph=1, limit=100, session_key=None, outline_level=None):
+        if outline_level is not None:
+            doc = self.document(document_id)
+            headings = []
+            next_start = None
+            for index, paragraph in enumerate(doc.Content.Paragraphs, 1):
+                if index < start_paragraph or int(paragraph.OutlineLevel) != outline_level:
+                    continue
+                if len(headings) == limit:
+                    next_start = index
+                    break
+                rng = paragraph.Range
+                headings.append({'index':index, 'outline_level':outline_level, **self.range_data(document_id,rng)})
+            return {'ok':True,'document_id':document_id,'headings':headings,'next_start':next_start,'coverage':'confirmed_main_body_headings'}
+        key = (document_id, session_key)
+        cache = getattr(self, 'structure_pages', None)
+        if cache is None:
+            self.structure_pages = cache = {}
+        # The small read used by review validity checks always scans live.
+        revision = self.structure_revision(self.document(document_id)) if session_key and limit > 1 else None
+        previous = cache.get(key)
+        if revision is not None and start_paragraph > 1 and previous and previous[0] == revision:
+            _, rows, fingerprint = previous
+        else:
+            doc, rows, fingerprint = self.context_snapshot(document_id,session_key)
+            if revision is not None and self.structure_revision(doc) == revision:
+                if len(cache) >= 4:
+                    cache.pop(next(iter(cache)))
+                cache[key] = (revision, rows, fingerprint)
         selected = rows[start_paragraph-1:start_paragraph-1+limit]
         formats, paths, paragraphs = {}, {}, []
         for row in selected:

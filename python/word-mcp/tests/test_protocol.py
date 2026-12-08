@@ -30,7 +30,7 @@ async def test_tools_validation_errors_and_lifecycle():
     worker = Worker()
     async with Client(create_server(worker)) as client:
         tools = await client.list_tools()
-        assert len(tools.tools) == 37
+        assert len(tools.tools) == 44
         new_writes={'word_set_page_margins','word_set_paragraph_spacing','word_set_header_footer','word_insert_image','word_update_table_of_contents','word_edit_table_structure','word_merge_table_cells'}
         assert all(not t.annotations.read_only_hint for t in tools.tools if t.name in new_writes)
         for tool_name,args in [

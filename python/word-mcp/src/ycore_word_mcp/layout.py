@@ -210,6 +210,88 @@ class LayoutTools:
                 **states[section_index - 1], 'header_footer_ref': self.remember_layout(document_id, 'header_footer', spec, states),
                 'following_section_linked': section_index < len(states) and states[section_index]['linked']}
 
+    def page_numbers_state(self, spec):
+        doc, index, variant = spec
+        footer = self.header_object(doc,index,'footer',variant)
+        count = int(footer.PageNumbers.Count)
+        rng = footer.Range
+        text = str(rng.Text or '')
+        fields = [str(field.Code.Text).strip() for field in rng.Fields]
+        page_only = (
+            len(fields) == 1 and fields[0].upper().split()[:1] == ['PAGE']
+            and not rng.Tables.Count and not rng.InlineShapes.Count and not footer.Shapes.Count
+            and text.strip() == str(rng.Fields.Item(1).Result.Text).strip()
+        )
+        empty = not text.strip() and not fields and not rng.Tables.Count and not rng.InlineShapes.Count and not footer.Shapes.Count
+        next_linked = index < doc.Sections.Count and bool(self.header_object(doc,index+1,'footer',variant).LinkToPrevious)
+        state = {'count':count,'section_linked':index>1 and bool(footer.LinkToPrevious),
+                 'following_section_linked':next_linked,'editable':bool(page_only or empty),
+                 'field_codes':fields,'footer_preview':text.strip()[:120],
+                 'different_first_page':bool(doc.Sections.Item(index).PageSetup.DifferentFirstPageHeaderFooter),
+                 'different_odd_even':bool(doc.Sections.Item(index).PageSetup.OddAndEvenPagesHeaderFooter)}
+        if page_only or count:
+            numbers = footer.PageNumbers
+            state.update(number_style=int(numbers.NumberStyle),
+                         restart=bool(numbers.RestartNumberingAtSection),
+                         starting_number=int(numbers.StartingNumber))
+        if page_only:
+            number = rng.Fields.Item(1).Result
+            state.update(font_name=str(number.Font.NameAscii),font_size=float(number.Font.Size),
+                         alignment=int(number.ParagraphFormat.Alignment))
+        return state
+
+    def read_page_numbers(self, document_id, section_index=1, variant='primary'):
+        doc = self.document(document_id)
+        spec = (doc,section_index,variant)
+        state = self.page_numbers_state(spec)
+        return {'ok':True,'section_index':section_index,'variant':variant,**state,
+                'page_number_ref':self.remember_layout(document_id,'page_number',spec,state)}
+
+    def set_page_numbers(self, document_id, page_number_ref, request_id, number_style,
+                         restart, starting_number, font_name, font_size, alignment, affect_linked_sections):
+        styles = {'arabic':0,'roman_upper':1,'roman_lower':2}
+        alignments = {'left':0,'center':1,'right':2}
+        payload = [page_number_ref,number_style,restart,starting_number,font_name,font_size,alignment,affect_linked_sections]
+        def prepare(doc):
+            spec = self.layout_target(document_id,page_number_ref,'page_number',self.page_numbers_state)
+            _, index, variant = spec
+            current = self.page_numbers_state(spec)
+            if not current['editable']:
+                raise WordError('UNSUPPORTED_STRUCTURE','页脚含其他内容，自动格式化页码可能影响邻近内容。')
+            if current['following_section_linked'] and not affect_linked_sections:
+                raise WordError('LINKED_SECTIONS','下节页脚链接到本节，需要用户明确允许影响链接节。')
+            def execute():
+                footer = self.header_object(doc,index,'footer',variant)
+                setup = doc.Sections.Item(index).PageSetup
+                if variant == 'first_page':
+                    setup.DifferentFirstPageHeaderFooter = True
+                if variant == 'even_pages':
+                    setup.OddAndEvenPagesHeaderFooter = True
+                if index > 1:
+                    footer.LinkToPrevious = False
+                footer.Exists = True
+                numbers = footer.PageNumbers
+                if not any(code.split()[0].upper() == 'PAGE' for code in current['field_codes'] if code):
+                    numbers.Add(alignments[alignment])
+                numbers.NumberStyle = styles[number_style]
+                numbers.RestartNumberingAtSection = restart
+                if restart:
+                    numbers.StartingNumber = starting_number
+                field = next(f for f in footer.Range.Fields if str(f.Code.Text).upper().split()[:1] == ['PAGE'])
+                field.Result.Font.Name = font_name
+                field.Result.Font.NameAscii = font_name
+                field.Result.Font.Size = font_size
+                field.Result.ParagraphFormat.Alignment = alignments[alignment]
+                actual = self.page_numbers_state(spec)
+                if not (actual.get('number_style') == styles[number_style] and actual.get('restart') == restart
+                        and (not restart or actual.get('starting_number') == starting_number)
+                        and actual.get('font_name') == font_name and actual.get('font_size') == font_size
+                        and actual.get('alignment') == alignments[alignment]):
+                    raise WordError('PARTIAL_APPLY','Office 未能回读验证全部页码属性。')
+                return actual
+            return execute
+        return self.layout_write(document_id,'page numbering',request_id,payload,prepare)
+
     def set_header_footer(self, document_id, header_footer_ref, expected_text, text, request_id, alignment=None, affect_linked_sections=False):
         def prepare(doc):
             spec = self.layout_target(document_id, header_footer_ref, 'header_footer', self.header_state)

@@ -28,6 +28,8 @@ export function ModelSettings({current,onClose,onSaved}:{current:Settings;onClos
   const [discovered,setDiscovered]=useState<{id:string;name:string;contextWindow?:number;maxTokens?:number}[]>([]),[notice,setNotice]=useState('');
   const loggingIn=login?.status==='running';
   const disabled=busy||loading||loggingIn;
+  const savedConnection=catalog?.connections.find(connection=>connection.id===provider);
+  const usingSaved=!!savedConnection?.configured&&savedConnection.baseUrl===baseUrl&&savedConnection.api===api&&!key;
   const selectedModel=mode==='catalog'?catalog?.chatgpt.models.find(m=>m.id===model):undefined;
   const report=(e:unknown)=>setError(e instanceof Error?e.message:'请求失败');
   async function reload(){const data=await request('/models');setCatalog(data);if(data.error)setError('部分模型配置未加载，请检查本地 models.json');}
@@ -55,7 +57,7 @@ export function ModelSettings({current,onClose,onSaved}:{current:Settings;onClos
     timer=setTimeout(poll,250);return()=>{cancelled=true;clearTimeout(timer)};
   },[login?.id,login?.status]);
   useEffect(()=>{setAnswer('')},[login?.prompt?.id]);
-  useEffect(()=>{setNotice('');setDiscovered([]);setConnected(false);if(mode==='custom')setModel('')},[mode,provider,baseUrl,api,key]);
+  useEffect(()=>{setNotice('');setDiscovered([]);setConnected(false);if(mode==='custom')setModel(current.provider===provider&&current.baseUrl===baseUrl&&current.api===api&&!key?current.model:'')},[mode,provider,baseUrl,api,key]);
   useEffect(()=>{setNotice('')},[model]);
   function draft(){return mode==='custom'?{provider:provider.trim(),model:model.trim(),mode,baseUrl:baseUrl.trim(),api,apiKey:key||undefined}:{provider:CHATGPT,model,mode}}
   function chooseConnection(id:string){
@@ -65,9 +67,25 @@ export function ModelSettings({current,onClose,onSaved}:{current:Settings;onClos
   async function act(operation:()=>Promise<void>){setBusy(true);setError('');try{await operation()}catch(e){report(e)}finally{setBusy(false)}}
   async function save(){await act(async()=>{
     const settings=draft();
-    const response=await fetch('/api/settings',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(settings)});
-    const result=await response.json();if(!response.ok)throw new Error(result.error?.message??'保存失败');setKey('');onSaved();onClose();
+    if(mode==='catalog'||(usingSaved&&savedConnection?.models.some(entry=>entry.id===model))){
+      await request('/models/select',{provider:settings.provider,model:settings.model});
+    }else{
+      const response=await fetch('/api/settings',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(settings)});
+      const result=await response.json();
+      if(!response.ok)throw new Error(result.error?.message??'保存失败');
+    }
+    setKey('');onSaved();onClose();
   })}
+  async function removeConnection(id:string){
+    if(!window.confirm(id===CHATGPT?'删除本机 ChatGPT 配置并退出登录？':'删除连接“'+id+'”及其本机凭据？'))return;
+    await act(async()=>{
+      const response=await fetch('/api/models/connections/'+encodeURIComponent(id),{method:'DELETE'});
+      const result=await response.json();
+      if(!response.ok)throw new Error(result.error?.message??'删除失败');
+      if(id===CHATGPT){setLogin(null);setModel('')}else chooseConnection('');
+      await reload();onSaved();
+    });
+  }
   async function dismiss(){await act(async()=>{if(loggingIn)await request('/auth/login/'+login!.id+'/cancel',{});onClose()})}
   return <div className="modal-backdrop"><section role="dialog" aria-modal="true" aria-labelledby="settings-title" className="modal model-settings">
     <button className="icon close" aria-label="关闭设置" disabled={busy} onClick={()=>void dismiss()}><X/></button>
@@ -78,7 +96,7 @@ export function ModelSettings({current,onClose,onSaved}:{current:Settings;onClos
       <div className="provider-auth">
         <p>{catalog?.chatgpt.configured?'ChatGPT 账号已连接':'尚未登录 ChatGPT'} · 可用模型与额度由账号决定</p>
         <div className="settings-actions"><button disabled={disabled} onClick={()=>void act(async()=>{setLogin(await request('/auth/login',{provider:CHATGPT,type:'oauth'}))})}>{catalog?.chatgpt.configured?'重新登录 ChatGPT':'登录 ChatGPT'}</button>
-        {catalog?.chatgpt.configured&&<button disabled={disabled} onClick={()=>void act(async()=>{await request('/auth/logout',{provider:CHATGPT});setLogin(null);await reload()})}>退出本机登录</button>}</div>
+        {catalog?.chatgpt.configured&&<button disabled={disabled} onClick={()=>void removeConnection(CHATGPT)}>删除 ChatGPT 配置</button>}</div>
       </div>
       {login&&<div className="login-panel" role="status">
         <strong>{login.status==='running'?'正在连接账号':login.status==='completed'?'账号已连接':login.status==='cancelled'?'登录已取消':'登录未完成'}</strong>
@@ -97,6 +115,7 @@ export function ModelSettings({current,onClose,onSaved}:{current:Settings;onClos
     </>:<>
       <p>填写地址和密钥，先测试连通，再获取模型目录并选择模型。模型参数自动采用供应商返回的配置。</p>
       {!!catalog?.connections.length&&<label>已保存的连接<select aria-label="已保存的连接" disabled={disabled} value={catalog.connections.some(c=>c.id===provider)?provider:''} onChange={e=>chooseConnection(e.target.value)}><option value="">新建连接</option>{catalog.connections.map(c=><option key={c.id} value={c.id}>{c.id}</option>)}</select></label>}
+      {savedConnection&&<button disabled={disabled} onClick={()=>void removeConnection(savedConnection.id)}>删除此连接</button>}
       <fieldset disabled={disabled} className="connection-fields">
       <label>连接名称<input value={provider} onChange={e=>setProvider(e.target.value)} placeholder="例如 my-provider"/></label>
       <label>接口地址<input value={baseUrl} onChange={e=>setBaseUrl(e.target.value)} placeholder="https://example.com/v1"/></label><p>填写 API 基础地址，保留服务商要求的 /v1 等路径；不要包含 /chat/completions 或 /models。</p>
@@ -107,13 +126,13 @@ export function ModelSettings({current,onClose,onSaved}:{current:Settings;onClos
       <button disabled={disabled||!provider.trim()||!baseUrl.trim()} onClick={()=>void act(async()=>{setConnected(false);setDiscovered([]);setModel('');setNotice('');const result=await request('/models/test',draft());setConnected(true);setNotice(`连接成功 · ${result.latencyMs} ms，可以获取模型目录`)})}>1. 测试连通</button>
       <button disabled={disabled||!connected} onClick={()=>void act(async()=>{setDiscovered([]);setModel('');const data=await request('/models/discover',draft());setDiscovered(data.models);setNotice(data.models.length?`已获取 ${data.models.length} 个模型，请选择模型`:'供应商未返回可用于文档助手的聊天模型')})}>2. 获取模型目录</button>
       </div>
-      {!!discovered.length&&<label>3. 选择模型<select aria-label="接口返回的模型" disabled={disabled} value={discovered.some(m=>m.id===model)?model:''} onChange={e=>setModel(e.target.value)}><option value="">请选择模型</option>{discovered.map(m=><option key={m.id} value={m.id}>{m.name}</option>)}</select></label>}
+      {(usingSaved||discovered.length>0)&&<label>选择模型<select aria-label="接口返回的模型" disabled={disabled} value={model} onChange={e=>setModel(e.target.value)}><option value="">请选择模型</option>{(discovered.length?discovered:savedConnection?.models??[]).map(m=><option key={m.id} value={m.id}>{m.name}</option>)}</select></label>}
       {discovered.find(m=>m.id===model)&&<p className="model-metadata">{(()=>{const m=discovered.find(m=>m.id===model)!;return [m.contextWindow?`上下文 ${m.contextWindow.toLocaleString()} tokens`:'',m.maxTokens?`最大输出 ${m.maxTokens.toLocaleString()} tokens`:''].filter(Boolean).join(' · ')||'使用接口默认模型配置'})()}。供应商未提供的参数由 pi 自动采用默认配置。</p>}
       <p>测试连通检查接口认证和模型目录访问，不发送生成请求，也不读取 Word 文档。</p>
     </>}
     {notice&&<p className="connection-notice" role="status">{notice}</p>}
     {mode==='catalog'&&<><p>测试 ChatGPT 会发送一条简短请求，可能消耗少量额度；不会读取文档。</p>
     <button className="refresh-models" disabled={disabled||!model||!catalog?.chatgpt.configured} onClick={()=>void act(async()=>{setNotice('');const result=await request('/models/test',draft());setNotice(`连接成功 · ${result.model} · ${result.latencyMs} ms`)})}>测试连通</button></>}
-    <button className="primary" disabled={disabled||!model||(mode==='catalog'?!selectedModel:!connected||!discovered.some(m=>m.id===model))} onClick={()=>void save()}>{busy?'正在处理…':'保存模型选择'}</button>
+    <button className="primary" disabled={disabled||!model||(mode==='catalog'?!selectedModel||!catalog?.chatgpt.configured:!(usingSaved&&savedConnection?.models.some(m=>m.id===model))&&(!connected||!discovered.some(m=>m.id===model)))} onClick={()=>void save()}>{busy?'正在处理…':'保存模型选择'}</button>
   </section></div>;
 }

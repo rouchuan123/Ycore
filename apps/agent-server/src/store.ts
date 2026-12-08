@@ -3,8 +3,10 @@ import {join,resolve,relative,isAbsolute} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {ContextStore} from './context-store.js';
 
-export type ChatMessage={role:'user'|'assistant';content:string};
-export type SessionRecord={id:string;title:string;editMode?:'review'|'direct';fullAccess?:boolean;documentId?:string;documentName?:string;documentPath?:string|null;piPath?:string;messages:ChatMessage[];updatedAt:string;lastRun?:{id:string;status:'running'|'completed'|'failed'|'stopped'|'interrupted';error?:string}};
+export type Download={id:string;name:string};
+export type FormatRequirements={id:string;name:string};
+export type ChatMessage={role:'user'|'assistant';content:string;download?:Download};
+export type SessionRecord={id:string;title:string;editMode?:'review'|'direct';fullAccess?:boolean;documentId?:string;documentName?:string;documentPath?:string|null;piPath?:string;requirements?:FormatRequirements;messages:ChatMessage[];updatedAt:string;lastRun?:{id:string;status:'running'|'completed'|'failed'|'stopped'|'interrupted';error?:string}};
 export type Settings={provider:string;model:string;baseUrl?:string;mode?:'catalog'|'custom';api?:'openai-completions'|'openai-responses'|'anthropic-messages';contextWindow?:number;maxTokens?:number};
 export class Store {
   private writes:Promise<unknown>=Promise.resolve();
