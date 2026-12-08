@@ -36,6 +36,32 @@ test('successful writes retire read snapshots even below the window threshold',a
     const projected:any=await hook({messages},{} as any);assert.match(projected.messages[0].content[0].text,/stale/);assert.equal(messages[0].content[0].text,'old');
   }finally{if(old===undefined)delete process.env.YCORE_CONTEXT_BUDGET;else process.env.YCORE_CONTEXT_BUDGET=old;await rm(root,{recursive:true,force:true})}
 });
+test('format overview puts successive structure pages together and survives context projection until a write',async()=>{
+  const root=await mkdtemp(join(tmpdir(),'ycore-format-overview-'));
+  const calls:number[]=[];
+  try{
+    const context=new LongContext(root,new Run('s'),'排版','doc','direct',true,{data:async(_name,args)=>{
+      const index=Number(args?.start_paragraph);
+      calls.push(index);
+      return {fingerprint:'live',paragraph_count:2,next_start:index===1?2:null,coverage:'main_body_only',
+        formats:{normal:{font_name:'宋体'}},section_paths:{body:[]},
+        paragraphs:[{index,start:index-1,end:index,kind:'paragraph',in_table:false,format_id:'normal',section_id:'body',preview:'段落'+index}]};
+    }});
+    await context.prepareFormatOverview(1000);
+    assert.deepEqual(calls,[1,2]);
+    const hook=context.extension('system',[],5000,1000).handlers.get('context')![0];
+    const messages=[{role:'user',content:'排版'},{role:'assistant',content:'之前的分析'.repeat(2500)}];
+    const before:any=await hook({messages},{} as any);
+    const entry=before.messages.find((message:any)=>message.content?.[0]?.text?.includes('排版结构快照数据'));
+    const overview=JSON.parse(entry.content[0].text.split('\n')[1]);
+    assert.equal(overview.next_start,null);
+    assert.deepEqual(overview.paragraphs.map((row:unknown[])=>row[0]),[1,2]);
+    assert.equal(overview.paragraph_columns[7],'preview');
+    context.invalidateReads();
+    const after:any=await hook({messages:[messages[0]]},{} as any);
+    assert.deepEqual(after.messages,[messages[0]]);
+  }finally{await rm(root,{recursive:true,force:true})}
+});
 test('review coverage cannot be analyzed before read and invalidates on external edits',async()=>{
   const root=await mkdtemp(join(tmpdir(),'ycore-review-'));const previous=process.env.YCORE_CONTEXT_REVIEW;process.env.YCORE_CONTEXT_REVIEW='1';
   let fingerprint='v1';const word={data:async(name:string)=>name==='word_read_structure'?{fingerprint,paragraphs:[{start:0,end:10,kind:'paragraph'}],next_start:null}:name==='word_get_document_info'?{path:'E:/fixture.docx'}:{text:'光学实验结果保持一致',start:0,end:10}};

@@ -92,7 +92,8 @@ class ContextTools:
                     pass  # Persistence is optional; this result still comes from live Word.
         return doc, rows, fingerprint
 
-    def read_structure(self, document_id, start_paragraph=1, limit=100, session_key=None, outline_level=None):
+    def read_structure(self, document_id, start_paragraph=1, limit=100, session_key=None, outline_level=None,
+                       snapshot_key=None, refresh_snapshot=False):
         if outline_level is not None:
             doc = self.document(document_id)
             headings = []
@@ -106,19 +107,21 @@ class ContextTools:
                 rng = paragraph.Range
                 headings.append({'index':index, 'outline_level':outline_level, **self.range_data(document_id,rng)})
             return {'ok':True,'document_id':document_id,'headings':headings,'next_start':next_start,'coverage':'confirmed_main_body_headings'}
-        key = (document_id, session_key)
+        key = (document_id, session_key, snapshot_key)
         cache = getattr(self, 'structure_pages', None)
         if cache is None:
             self.structure_pages = cache = {}
         # The small read used by review validity checks always scans live.
-        revision = self.structure_revision(self.document(document_id)) if session_key and limit > 1 else None
+        revision = self.structure_revision(self.document(document_id)) if not snapshot_key and session_key and limit > 1 else None
         previous = cache.get(key)
-        if revision is not None and start_paragraph > 1 and previous and previous[0] == revision:
+        reuse_snapshot = snapshot_key and not refresh_snapshot
+        reuse_live_page = revision is not None and start_paragraph > 1 and previous and previous[0] == revision
+        if previous and (reuse_snapshot or reuse_live_page):
             _, rows, fingerprint = previous
         else:
             doc, rows, fingerprint = self.context_snapshot(document_id,session_key)
-            if revision is not None and self.structure_revision(doc) == revision:
-                if len(cache) >= 4:
+            if snapshot_key or (revision is not None and self.structure_revision(doc) == revision):
+                if key not in cache and len(cache) >= 4:
                     cache.pop(next(iter(cache)))
                 cache[key] = (revision, rows, fingerprint)
         selected = rows[start_paragraph-1:start_paragraph-1+limit]
