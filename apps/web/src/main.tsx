@@ -15,8 +15,6 @@ import {
   ListChecks,
   Loader2,
   MessageSquare,
-  Monitor,
-  Moon,
   PanelLeft,
   Paperclip,
   PenLine,
@@ -27,13 +25,13 @@ import {
   ShieldCheck,
   Sparkles,
   Square,
-  Sun,
   Trash2,
   X,
 } from 'lucide-react';
 import './style.css';
 import {Markdown} from './Markdown';
 import {ModelSettings} from './ModelSettings';
+import type {SettingsSection, ThemePref} from './SettingsWindow';
 import {ContextStats} from './ContextStats';
 import {CommandPalette, type CommandOption} from './CommandPalette';
 import {ToastViewport, useToasts} from './Toast';
@@ -60,7 +58,6 @@ type Document = {
 };
 type RunEvent = {id: number; type: string; data: any};
 type InspectorView = 'selection' | 'body' | 'checks';
-type ThemePref = 'system' | 'light' | 'dark';
 
 async function api(path: string, method = 'GET', body?: unknown) {
   const response = await fetch('/api' + path, {
@@ -159,7 +156,7 @@ function App() {
   const [task, setTask] = useState<any>(null);
   const [context, setContext] = useState<any>(null);
   const [contextBusy, setContextBusy] = useState(false);
-  const [settings, setSettings] = useState(false);
+  const [settings, setSettings] = useState<SettingsSection | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [sidebar, setSidebar] = useState(() => window.innerWidth > 720);
   const [approval, setApproval] = useState<any>(null);
@@ -208,10 +205,6 @@ function App() {
     media.addEventListener('change', onChange);
     return () => media.removeEventListener('change', onChange);
   }, [theme]);
-
-  const cycleTheme = useCallback(() => {
-    setTheme(prev => (prev === 'system' ? 'light' : prev === 'light' ? 'dark' : 'system'));
-  }, []);
 
   // Auto-resize composer textarea smoothly
   useEffect(() => {
@@ -599,16 +592,17 @@ function App() {
   // Global Apple Keyboard Shortcuts (⌘K Spotlight, ⌘B Sidebar, ⌘, Settings, ⌘Enter Approve)
   useEffect(() => {
     function onGlobalKeyDown(e: KeyboardEvent) {
+      if (settings) return;
       const mod = e.metaKey || e.ctrlKey;
       if (mod && e.key.toLowerCase() === 'k') {
         e.preventDefault();
-        if (!settings) setPaletteOpen(v => !v);
+        setPaletteOpen(v => !v);
       } else if (mod && e.key.toLowerCase() === 'b') {
         e.preventDefault();
         setSidebar(v => !v);
       } else if (mod && e.key === ',') {
         e.preventDefault();
-        if (!paletteOpen) setSettings(true);
+        if (!paletteOpen) setSettings('model');
       } else if (mod && e.key === 'Enter' && approval) {
         e.preventDefault();
         void decide(true);
@@ -703,21 +697,20 @@ function App() {
       {
         id: 'open-settings',
         group: '工作台指令',
-        label: '打开模型与连接设置',
+        label: '打开设置',
         subtitle: status.model || '尚未配置模型',
         shortcut: 'Ctrl+,',
         keywords: 'model settings api key chatgpt 模型 设置 连接',
         icon: <Settings size={15} />,
-        onSelect: () => setSettings(true),
+        onSelect: () => setSettings('model'),
       },
       {
-        id: 'cycle-theme',
+        id: 'appearance-settings',
         group: '工作台指令',
-        label: '切换界面外观（浅色 / 深色 / 跟随系统）',
-        subtitle: theme === 'system' ? '当前：跟随系统' : theme === 'dark' ? '当前：深色' : '当前：浅色',
+        label: '打开外观设置',
         keywords: 'theme dark light appearance 深色 浅色 外观 主题',
-        icon: theme === 'dark' ? <Moon size={15} /> : theme === 'light' ? <Sun size={15} /> : <Monitor size={15} />,
-        onSelect: cycleTheme,
+        icon: <Settings size={15} />,
+        onSelect: () => setSettings('appearance'),
       },
     ];
 
@@ -806,16 +799,11 @@ function App() {
     editMode,
     fullAccess,
     status.model,
-    theme,
     doc,
     active,
     visibleDocuments,
     sessions,
-    cycleTheme,
   ]);
-
-  const ThemeIcon = theme === 'dark' ? Moon : theme === 'light' ? Sun : Monitor;
-  const themeLabel = theme === 'dark' ? '深色' : theme === 'light' ? '浅色' : '自动';
 
   const inspectorTabIndex = context?.view === 'body' ? 1 : context?.view === 'checks' ? 2 : 0;
 
@@ -931,25 +919,9 @@ function App() {
         </nav>
 
         <div className="sidebar-footer">
-          <div className="privacy-row">
-            <span className="local-pill" title="原文读写直接连接本机正在运行的 Microsoft Word">
-              <span className="status-dot" />
-              <span>本机 Word 实时协同</span>
-            </span>
-            <button
-              type="button"
-              className="theme-cycle-btn"
-              onClick={cycleTheme}
-              title="切换浅色 / 深色 / 跟随系统外观"
-              aria-label="切换界面外观"
-            >
-              <ThemeIcon size={13} />
-              <span>{themeLabel}</span>
-            </button>
-          </div>
-          <button type="button" className="settings-trigger-btn" onClick={() => setSettings(true)}>
+          <button type="button" className="settings-trigger-btn" onClick={() => setSettings('model')}>
             <Settings size={16} />
-            <span>模型与连接设置</span>
+            <span>设置</span>
           </button>
         </div>
       </aside>
@@ -990,7 +962,7 @@ function App() {
             <button
               type="button"
               className="model-pill"
-              onClick={() => setSettings(true)}
+              onClick={() => setSettings('model')}
               title="点击配置或切换模型"
             >
               <span className={'status-dot ' + (status.model ? '' : 'warning')} />
@@ -1697,7 +1669,10 @@ function App() {
       {settings && (
         <ModelSettings
           current={status}
-          onClose={() => setSettings(false)}
+          initialSection={settings}
+          theme={theme}
+          onThemeChange={setTheme}
+          onClose={() => setSettings(null)}
           onSaved={() => {
             void refresh();
             pushToast('success', '模型设置已保存');

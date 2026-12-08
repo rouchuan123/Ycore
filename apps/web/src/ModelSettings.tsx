@@ -1,5 +1,6 @@
 import React, {useEffect, useState} from 'react';
-import {Check, Copy, ExternalLink, Trash2, X} from 'lucide-react';
+import {Check, Copy, ExternalLink, Trash2} from 'lucide-react';
+import {SettingsWindow, type SettingsSection, type ThemePref} from './SettingsWindow';
 
 type Settings = {
   provider: string;
@@ -69,13 +70,20 @@ function AuthLink({url, label}: {url?: string; label: string}) {
 
 export function ModelSettings({
   current,
+  initialSection,
+  theme,
+  onThemeChange,
   onClose,
   onSaved,
 }: {
   current: Settings;
+  initialSection: SettingsSection;
+  theme: ThemePref;
+  onThemeChange: (theme: ThemePref) => void;
   onClose: () => void;
   onSaved: () => void;
 }) {
+  const [section, setSection] = useState(initialSection);
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -261,17 +269,6 @@ export function ModelSettings({
     });
   }
 
-  useEffect(() => {
-    function onKey(e: KeyboardEvent) {
-      if (e.key === 'Escape' && !busy) {
-        e.preventDefault();
-        void dismiss();
-      }
-    }
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [busy, loggingIn, login?.id]);
-
   const canSave =
     !disabled &&
     !!model &&
@@ -281,21 +278,18 @@ export function ModelSettings({
         (connected && discovered.some(m => m.id === model)));
 
   return (
-    <div
-      className="modal-backdrop"
-      onMouseDown={e => {
-        if (e.target === e.currentTarget && !busy) void dismiss();
-      }}
+    <SettingsWindow
+      section={section}
+      onSectionChange={setSection}
+      theme={theme}
+      onThemeChange={onThemeChange}
+      busy={busy}
+      onDismiss={() => void dismiss()}
     >
-      <section role="dialog" aria-modal="true" aria-labelledby="settings-title" className="modal">
-        <div className="modal-header">
-          <div>
-            <h2 id="settings-title">模型与连接</h2>
-            <p>使用 ChatGPT 订阅账号或第三方兼容接口，凭据通过 Windows DPAPI 加密保存在本机。</p>
-          </div>
-          <button type="button" className="icon-btn" aria-label="关闭设置" disabled={busy} onClick={() => void dismiss()}>
-            <X size={18} />
-          </button>
+      <div className="model-settings-form">
+        <div className="settings-page-header">
+          <h3 id="model-settings-title">模型</h3>
+          <p>连接 ChatGPT 订阅账号或第三方接口。凭据使用 Windows DPAPI 加密保存在本机。</p>
         </div>
 
         <div
@@ -757,7 +751,7 @@ export function ModelSettings({
           </div>
         )}
 
-        <footer className="modal-footer">
+        <footer className="settings-page-footer">
           <button type="button" className="btn-secondary" disabled={busy} onClick={() => void dismiss()}>
             取消
           </button>
@@ -765,7 +759,7 @@ export function ModelSettings({
             {busy ? '正在保存…' : '保存模型选择'}
           </button>
         </footer>
-      </section>
-    </div>
+      </div>
+    </SettingsWindow>
   );
 }
