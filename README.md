@@ -61,7 +61,7 @@
 
 ### 三步上手工作流
 
-1. **配置模型连接**：点击左下角 **「模型与连接设置」**（或快捷键 `Ctrl + ,`），支持 **ChatGPT OAuth 登录** 及多个具名 **第三方兼容接口**（OpenAI Chat Completions / Responses、Anthropic Messages）。凭据通过 Windows DPAPI 加密存储在本机。
+1. **配置模型连接**：点击左下角 **「设置」** 并选择 **「模型」**（也可使用快捷键 `Ctrl + ,`），支持 **ChatGPT OAuth 登录** 及多个具名 **第三方兼容接口**（OpenAI Chat Completions / Responses、Anthropic Messages）。凭据通过 Windows DPAPI 加密存储在本机。
 2. **绑定实时文档**：在桌面 Word 中打开目标文档，在工作台顶部工具栏选择该文档（支持一键检视 **当前选区**、**正文预览** 与 **标题层级检查**）。
 3. **对话或上传规范排版**：输入修改指令，或直接将排版要求文件拖拽至输入框上传并点击 **「按规范检查并修改」**。
 
