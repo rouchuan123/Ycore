@@ -11,7 +11,6 @@
           var saved = localStorage.getItem('ycore-theme') || 'system';
           var dark = saved === 'dark' || (saved === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
           document.documentElement.dataset.theme = dark ? 'dark' : 'light';
-          document.documentElement.dataset.themePref = saved;
         } catch (e) {}
       })();
     </script>

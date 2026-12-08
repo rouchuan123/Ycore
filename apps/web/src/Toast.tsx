@@ -1,9 +1,9 @@
-import React, {useCallback, useEffect, useRef, useState} from 'react';
-import {AlertCircle, AlertTriangle, CheckCircle2, Info, X} from 'lucide-react';
+import {useCallback, useEffect, useRef, useState} from 'react';
+import {AlertCircle, CheckCircle2, Info, X} from 'lucide-react';
 
-export type ToastKind = 'info' | 'success' | 'warning' | 'error';
+type ToastKind = 'info' | 'success' | 'error';
 
-export type ToastItem = {
+type ToastItem = {
   id: string;
   kind: ToastKind;
   title: string;
@@ -28,14 +28,11 @@ export function useToasts() {
   }, []);
 
   const push = useCallback(
-    (kind: ToastKind, title: string, detail?: string, durationMs = kind === 'error' ? 5600 : 3200) => {
+    (kind: ToastKind, title: string, detail?: string) => {
       const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
       setToasts(prev => [{id, kind, title, detail}, ...prev].slice(0, 4));
-      if (durationMs > 0) {
-        const timer = setTimeout(() => dismiss(id), durationMs);
-        timers.current.set(id, timer);
-      }
-      return id;
+      const timer = setTimeout(() => dismiss(id), kind === 'error' ? 5600 : 3200);
+      timers.current.set(id, timer);
     },
     [dismiss]
   );
@@ -57,31 +54,17 @@ export function ToastViewport({
   toasts: ToastItem[];
   onDismiss: (id: string) => void;
 }) {
-  const [hovered, setHovered] = useState(false);
   if (!toasts.length) return null;
 
   return (
-    <div
-      className={'toast-viewport ' + (hovered ? 'expanded' : '')}
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
-      aria-live="polite"
-    >
-      {toasts.map((toast, index) => {
-        const Icon =
-          toast.kind === 'success'
-            ? CheckCircle2
-            : toast.kind === 'error'
-              ? AlertCircle
-              : toast.kind === 'warning'
-                ? AlertTriangle
-                : Info;
+    <div className="toast-viewport" aria-live="polite">
+      {toasts.map(toast => {
+        const Icon = toast.kind === 'success' ? CheckCircle2 : toast.kind === 'error' ? AlertCircle : Info;
         return (
           <div
             key={toast.id}
             role={toast.kind === 'error' ? 'alert' : 'status'}
             className={`toast-card toast-${toast.kind} ${toast.exiting ? 'exiting' : ''}`}
-            style={{'--stack-index': index} as React.CSSProperties}
           >
             <span className="toast-icon">
               <Icon size={17} />

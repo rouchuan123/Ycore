@@ -13,6 +13,6 @@ test('Windows credentials survive restart without plaintext on disk',{skip:proce
     const sample='test-only-key-for-dpapi-验证';
     await vault.set('test-provider',sample);
     assert.equal((await readFile(join(root,'credentials.json'),'utf8')).includes(sample),false);
-    assert.deepEqual(await new Credentials(new Store(root)).load(),{'test-provider':sample});
+    assert.deepEqual(await new Credentials(new Store(root)).read('test-provider'),{type:'api_key',key:sample});
   }finally{await rm(root,{recursive:true,force:true})}
 });

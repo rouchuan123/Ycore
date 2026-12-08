@@ -51,7 +51,7 @@ export async function createApp(store:Store,word:Documents,agent:AgentRuntime){
       return reply.code(403).send({error:{message:'请求来源不受信任'}});
     if(closing)return reply.code(503).send({error:{message:'服务正在关闭'}});
   });
-  app.setErrorHandler((error,request,reply)=>{
+  app.setErrorHandler((error,_request,reply)=>{
     const e=error as Error & {statusCode?:number};
     reply.code(e.statusCode??400).send({error:{message:e.message}});
   });

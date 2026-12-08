@@ -355,8 +355,8 @@ class WordBackend(ContextTools, LayoutTools, CopyTools, FormatPlanTools):
         import json
         payload = [document_id,target_ref,expected_text,text,operation,track_changes]
         fingerprint = hashlib.sha256(json.dumps(payload,ensure_ascii=False).encode()).hexdigest()
-        if request_id in self.operations:
-            previous = self.operations[request_id]
+        previous = self.operations.get(request_id)
+        if previous:
             if previous["fingerprint"] != fingerprint:
                 raise WordError("REQUEST_ID_REUSED", "request_id 已用于其他参数。")
             if "result" not in previous:
@@ -407,27 +407,14 @@ class WordBackend(ContextTools, LayoutTools, CopyTools, FormatPlanTools):
         doc = self.document(document_id)
         with self.mutation(doc,"YCore: " + operation,track_changes):
             rng = self.target(document_id,target_ref,expected_text)
-            if operation == "apply_style":
-                try:
-                    style = doc.Styles.Item(values["style"])
-                except Exception as error:
-                    raise WordError("STYLE_NOT_FOUND", "样式不存在，请先查询实际样式名称。") from error
-            elif operation == "insert_table":
+            if operation == "insert_table":
                 if int(rng.Start) != int(rng.End) or bool(rng.Information(12)):
                     raise WordError("INVALID_RANGE", "请使用表格外的空插入点创建表格。")
-            elif operation not in {"set_format","add_comment"}:
+            elif operation != "add_comment":
                 raise WordError("INVALID_ARGUMENT", "不支持的范围操作。")
             self.operations[request_id] = {"fingerprint":fingerprint}
             try:
-                if operation == "apply_style":
-                    rng.Style = style
-                elif operation == "set_format":
-                    for key,attribute in {"bold":"Bold","italic":"Italic","font_size":"Size","font_name":"Name"}.items():
-                        if values.get(key) is not None:
-                            setattr(rng.Font,attribute,values[key])
-                    if values.get("alignment") is not None:
-                        rng.ParagraphFormat.Alignment = {"left":0,"center":1,"right":2,"justify":3}[values["alignment"]]
-                elif operation == "add_comment":
+                if operation == "add_comment":
                     doc.Comments.Add(rng,values["text"])
                 elif operation == "insert_table":
                     table = doc.Tables.Add(rng,values["rows"],values["columns"])

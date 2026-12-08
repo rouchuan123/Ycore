@@ -107,7 +107,7 @@ export class PiRuntime implements AgentRuntime {
       (review||!['word_save_document','word_export_pdf'].includes(t.name))&&
       (!review||t.annotations?.readOnlyHint===true||tracked.has(t.name))&&
       (!run.formatRequested||t.annotations?.readOnlyHint===true||formatting.has(t.name))&&
-      (!['word_read_structure','word_prepare_format_batch','word_inspect_format_batch','word_apply_format_batch'].includes(t.name)||flags.structure)&&
+      (!['word_read_structure','word_prepare_format_batch','word_apply_format_batch'].includes(t.name)||flags.structure)&&
       (!['word_search_content','word_read_section'].includes(t.name)||flags.retrieval));
     const writes=new WritePolicy();
     const targetTexts=new Map<string,string>();
@@ -175,7 +175,7 @@ export class PiRuntime implements AgentRuntime {
             targetTexts.clear();
           }
           if(!readOnly){meter.wrote();context.invalidateReads();const op=context.state.operations.find(x=>x.id===toolCallId)!;op.status='applied';op.evidence=evidence;if(context.coverage)for(const b of context.coverage.blocks)b.status='stale'}
-          await context.observed(tool.name,args,data);
+          await context.observed(tool.name,data);
           const compact=flags.structure?compactToolResult(tool.name,data,evidence):data;
           return {content:compact!==data?[{type:'text' as const,text:JSON.stringify(compact)}]:content,details:{evidence_ref:evidence}};
         }catch(error){

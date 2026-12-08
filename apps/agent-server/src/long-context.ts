@@ -78,7 +78,7 @@ export class LongContext{
   async validateCoverage(){
     if(this.coverage&&(await this.inspectFingerprint()).fingerprint!==this.coverage.fingerprint){for(const b of this.coverage.blocks)b.status='stale';await this.save();throw new Error('文档已变化，全文检查覆盖记录失效，请重新规划并读取。')}
   }
-  async observed(name:string,args:any,data:any){
+  async observed(name:string,data:any){
     if(this.coverage&&['word_read_content','word_read_section'].includes(name)&&typeof data.text==='string'){
       for(const b of this.coverage.blocks)if(b.status!=='analyzed'&&data.start<=b.readEnd&&data.end>b.readEnd&&data.start<b.end){b.readEnd=Math.min(b.end,data.end);if(b.readEnd===b.end)b.status='read'}
     }

@@ -44,7 +44,7 @@ test('review coverage cannot be analyzed before read and invalidates on external
   try{
     await context.initialize();await call('context_plan_review',{dimensions:['术语']});
     await assert.rejects(()=>call('context_record_review',{block_id:'block_0',findings:[]}),/完整读取/);
-    await context.observed('word_read_content',{}, {text:'光学实验结果保持一致',start:0,end:10});
+    await context.observed('word_read_content', {text:'光学实验结果保持一致',start:0,end:10});
     await assert.rejects(()=>call('context_record_review',{block_id:'block_0',findings:[{quote:'不存在',finding:'问题'}]}),/引文/);
     await call('context_record_review',{block_id:'block_0',findings:[]});assert.equal(context.coverage!.blocks[0].status,'analyzed');
     const resumed=new LongContext(root,new Run('s'),'继续全文检查','new-live-id','review',false,word);await resumed.initialize();

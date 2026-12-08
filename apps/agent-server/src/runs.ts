@@ -3,7 +3,6 @@ import {newMetrics,type RunMetrics} from './context-metrics.js';
 
 export type RunEvent={id:number;type:string;data:Record<string,unknown>};
 export type Approval={id:string;name:string;arguments:Record<string,unknown>};
-type PendingApproval={value:Approval;resolve:(approved:boolean)=>void};
 
 /** Owns task lifecycle independently of HTTP connections. */
 export class Run {
@@ -13,7 +12,7 @@ export class Run {
   readonly metrics:RunMetrics;
   readonly events:RunEvent[]=[];
   private listeners=new Set<(event:RunEvent)=>void>();
-  private pending=new Map<string,PendingApproval>();
+  private pending=new Map<string,(approved:boolean)=>void>();
   terminal=false;
   formatRequested=false;
   constructor(sessionId:string){this.sessionId=sessionId;this.metrics=newMetrics(this.id,sessionId)}
@@ -32,13 +31,13 @@ export class Run {
     if(this.controller.signal.aborted||this.terminal)return false;
     const value:Approval={id:randomUUID(),name,arguments:structuredClone(args)};
     return new Promise(resolve=>{
-      this.pending.set(value.id,{value,resolve});
+      this.pending.set(value.id,resolve);
       this.emit('approval.requested',value);
     });
   }
   decide(id:string,approved:boolean){
-    const item=this.pending.get(id);if(!item)return false;
-    this.pending.delete(id);item.resolve(approved);
+    const resolve=this.pending.get(id);if(!resolve)return false;
+    this.pending.delete(id);resolve(approved);
     this.emit('approval.resolved',{id,approved});return true;
   }
   stop(){

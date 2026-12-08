@@ -40,9 +40,6 @@ export class Credentials implements CredentialStore {
     }
     return structuredClone(await this.cache.records);
   }
-  async load():Promise<Record<string,string>>{
-    return Object.fromEntries(Object.entries(await this.records()).flatMap(([id,c])=>c.type==='api_key'&&c.key?[[id,c.key]]:[]));
-  }
   async read(provider:string,options?:AuthOperationOptions){options?.signal?.throwIfAborted();return (await this.records())[provider]}
   async list(options?:AuthOperationOptions){options?.signal?.throwIfAborted();return Object.entries(await this.records()).map(([providerId,c])=>({providerId,type:c.type}))}
   private enqueue<T>(operation:()=>Promise<T>):Promise<T>{

@@ -25,9 +25,6 @@ class OperationJournal:
             value["result"] = json.loads(row[1])
         return value
 
-    def __contains__(self, request_id):
-        return self.get(request_id) is not None
-
     def __getitem__(self, request_id):
         value = self.get(request_id)
         if value is None:
