@@ -35,7 +35,11 @@ test('HTTP binds a document, streams a confirmed task, and rejects cross-origin 
   let executed=false;
   const agent:AgentRuntime={configure:async()=>{},close:async()=>{},execute:async(session,text,run)=>{
     assert.equal(session.documentId,'doc-test');
-    if(await run.approve('word_replace_text',{expected_text:'old',text:'new'}))executed=true;
+    if(await run.approve('word_replace_text',{expected_text:'old',text:'new'})){
+      run.emit('tool.started',{name:'word_replace_text',toolCallId:'edit'});
+      run.emit('tool.completed',{name:'word_replace_text',toolCallId:'edit'});
+      executed=true;
+    }
     run.emit('assistant.delta',{text:'done'});session.messages.push({role:'assistant',content:'done'});
   }};
   const app=await createApp(new Store(root),{data:async()=>({name:'test.docx',path:null}),close:async()=>{}},agent);
@@ -48,7 +52,7 @@ test('HTTP binds a document, streams a confirmed task, and rejects cross-origin 
     const session=created.json();assert.equal(created.statusCode,200);
     assert.equal((await app.inject({method:'PUT',url:`/api/sessions/${session.id}/document`,headers,payload:{documentId:'doc-test'}})).statusCode,200);
     const started=await app.inject({method:'POST',url:`/api/sessions/${session.id}/messages`,headers,payload:{text:'edit'}});
-    const {runId}=started.json();assert.ok(runId);
+    const {runId,startedAt}=started.json();assert.ok(runId);assert.ok(Number.isFinite(startedAt));
     // Observe SSE using a real HTTP connection because approval keeps the stream open.
     const address=await app.listen({host:'127.0.0.1',port:0});
     const response=await fetch(`${address}/api/runs/${runId}/events`);
@@ -60,11 +64,21 @@ test('HTTP binds a document, streams a confirmed task, and rejects cross-origin 
       }
     }
     assert.equal(executed,false);
+    const other=(await app.inject({method:'POST',url:'/api/sessions',headers,payload:{}})).json();
+    const listed=(await app.inject({url:'/api/sessions',headers})).json().sessions;
+    assert.equal(listed.find((item:typeof session)=>item.id===session.id).activeRun,runId);
+    assert.equal(listed.find((item:typeof session)=>item.id===other.id).activeRun,undefined);
+    assert.equal((await app.inject({url:'/api/sessions/'+other.id,headers})).statusCode,200);
     const approval=await app.inject({method:'POST',url:`/api/approvals/${approvalId}`,headers,payload:{approved:true}});
     assert.equal(approval.statusCode,200);
     while(true){const {value,done}=await reader.read();if(done)break;received+=new TextDecoder().decode(value)}
     assert.equal(executed,true);assert.match(received,/run.completed/);
     const restored=(await app.inject({url:`/api/sessions/${session.id}`,headers})).json();
     assert.deepEqual(restored.messages,[{role:'user',content:'edit'},{role:'assistant',content:'done'}]);
+    assert.equal(restored.activeRun,undefined);
+    assert.equal(restored.lastRun.startedAt,startedAt);
+    assert.equal(restored.lastRun.status,'completed');
+    assert.equal(restored.lastRun.toolCalls,1);
+    assert.ok(restored.lastRun.durationMs>=0);
   }finally{await app.close();await rm(root,{recursive:true,force:true})}
 });
