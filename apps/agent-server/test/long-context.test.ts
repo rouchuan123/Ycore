@@ -8,8 +8,6 @@ import {ContextStore} from '../src/context-store.js';
 import {projectMessages} from '../src/long-context.js';
 import {LongContext,compactToolResult} from '../src/long-context.js';
 import {Run} from '../src/runs.js';
-import {createApp} from '../src/app.js';
-import {Store} from '../src/store.js';
 
 test('usage distinguishes absent fields and zero; reads distinguish verification',()=>{
   assert.equal(modelUsage('agent',undefined).input,null);assert.equal(modelUsage('title',{input:0}).input,0);
@@ -114,14 +112,4 @@ test('metrics events are immutable and deletion waits for queued persistence',as
   const run=new Run('s');run.emit('context.metrics',run.metrics as any);run.metrics.requests.push(modelUsage('agent',{input:12}));assert.equal((run.events[0].data.requests as any[]).length,0);
   const root=await mkdtemp(join(tmpdir(),'ycore-delete-'));const store=new ContextStore(root);
   try{const pending=Array.from({length:20},(_,i)=>store.write('s','r','metrics',{index:i}));await store.delete('s');await Promise.all(pending);await assert.rejects(()=>store.findMetrics('r'))}finally{await rm(root,{recursive:true,force:true})}
-});
-test('metrics and task APIs survive restart and delete with their session',async()=>{
-  const root=await mkdtemp(join(tmpdir(),'ycore-metrics-api-')),store=new Store(root);await store.init();const session=await store.create(),contexts=new ContextStore(root);
-  session.lastRun={id:'r',status:'running'};await store.save(session);await contexts.write(session.id,'r','metrics',{version:1,status:'running'});await contexts.write(session.id,'r','task',{version:1,goal:'test'});
-  const app=await createApp(store,{data:async()=>({}),close:async()=>{}},{execute:async()=>{},configure:async()=>{},close:async()=>{}});const headers={host:'127.0.0.1:3210'};
-  try{
-    assert.equal((await app.inject({url:'/api/runs/r/metrics',headers})).json().status,'interrupted');
-    assert.equal((await app.inject({url:`/api/sessions/${session.id}/context-state`,headers})).json().task.goal,'test');
-    await app.inject({method:'DELETE',url:`/api/sessions/${session.id}`,headers});assert.equal((await app.inject({url:'/api/runs/r/metrics',headers})).statusCode,400);
-  }finally{await app.close();await rm(root,{recursive:true,force:true})}
 });

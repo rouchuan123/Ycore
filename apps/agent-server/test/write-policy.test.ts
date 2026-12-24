@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {WritePolicy,confirmedNotApplied} from '../src/write-policy.js';
+import {WritePolicy} from '../src/write-policy.js';
 import {Run} from '../src/runs.js';
 
 test('full access skips approval but preserves failure and cancellation gates',async()=>{
@@ -11,13 +11,6 @@ test('full access skips approval but preserves failure and cancellation gates',a
   policy.fail();await assert.rejects(policy.authorize(run,'word_set_format',{},true),/禁止继续写入/);
   const stopped=new Run('s');stopped.stop();
   await assert.rejects(new WritePolicy().authorize(stopped,'word_set_format',{},true));
-});
-
-test('only structured pre-write failures allow recovery, including MCP error prefix',()=>{
-  const error={ok:false,error:{code:'STALE_TARGET',execution_status:'not_applied'}};
-  assert.equal(confirmedNotApplied([{text:JSON.stringify(error)}]),true);
-  assert.equal(confirmedNotApplied([{text:'Error executing tool word_set_paragraph_spacing: '+JSON.stringify(error)}]),true);
-  for(const text of ['timeout','not_applied',JSON.stringify({ok:false,error:{code:'STALE_TARGET'}}),JSON.stringify({ok:false,error:{code:'PARTIAL_APPLY'}})])assert.equal(confirmedNotApplied([{text}]),false);
 });
 
 test('rejection prevents reapproval through a different writing tool',async()=>{

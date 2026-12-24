@@ -8,7 +8,7 @@ import {once} from 'node:events';
 import {ModelConfiguration,CHATGPT_PROVIDER} from '../src/model-config.js';
 import {Store,type Settings} from '../src/store.js';
 import {Credentials} from '../src/credentials.js';
-import {createApp} from '../src/app.js';
+import {ModelService} from '../src/model-service.js';
 
 test('custom discovery and real pi probe use unsaved drafts, validate responses and preserve saved choices',async()=>{
   const root=await mkdtemp(join(tmpdir(),'ycore-model-test-'));const store=new Store(root);await store.init();
@@ -118,16 +118,16 @@ test('ChatGPT login bridges prompt steps, cancels callback-raced prompts and per
   }finally{await service.close();await rm(root,{recursive:true,force:true})}
 });
 
-test('model APIs restrict OAuth to ChatGPT and block task/config changes while login is pending',async()=>{
-  const root=await mkdtemp(join(tmpdir(),'ycore-model-api-'));const store=new Store(root);const service=new ModelConfiguration(store);
-  const app=await createApp(store,{data:async()=>({}),close:async()=>{}},{modelConfiguration:service,configure:async()=>{},execute:async()=>{},close:()=>service.close()});
-  const headers={host:'127.0.0.1:3210'};
+test('local commands restrict OAuth, credentials and concurrent changes',async()=>{
+  const root=await mkdtemp(join(tmpdir(),'ycore-model-'));
+  const store=new Store(root),models=new ModelConfiguration(store),service=new ModelService(store,models);
   try{
-    for(const payload of [{provider:'anthropic',type:'oauth'},{provider:CHATGPT_PROVIDER,type:'api_key'}])assert.equal((await app.inject({method:'POST',url:'/api/auth/login',headers,payload})).statusCode,400);
-    const session=(await app.inject({method:'POST',url:'/api/sessions',headers,payload:{}})).json();
-    Object.defineProperty(service,'busy',{get:()=>true});
-    assert.equal((await app.inject({method:'POST',url:`/api/sessions/${session.id}/messages`,headers,payload:{text:'work'}})).statusCode,400);
-    assert.equal((await app.inject({method:'PUT',url:'/api/settings',headers,payload:{provider:CHATGPT_PROVIDER,model:'test'}})).statusCode,400);
-    assert.equal((await app.inject({method:'POST',url:'/api/models/discover',headers:{...headers,origin:'https://example.com'},payload:{provider:'test',baseUrl:'http://localhost/v1'}})).statusCode,403);
-  }finally{await app.close();await rm(root,{recursive:true,force:true})}
+    for(const body of [{provider:'anthropic',type:'oauth'},{provider:CHATGPT_PROVIDER,type:'api_key'}])
+      await assert.rejects(service.execute('login',body),/参数/);
+    await assert.rejects(service.execute('save',{provider:'custom',model:'test',unexpected:true}),/参数/);
+    await assert.rejects(service.execute('remove',{provider:'custom'},true),/任务/);
+    Object.defineProperty(models,'busy',{get:()=>true});
+    await assert.rejects(service.execute('save',{provider:CHATGPT_PROVIDER,model:'test'}),/登录/);
+    assert.equal(await service.execute('loginState',{}),null);
+  }finally{await models.close();await rm(root,{recursive:true,force:true})}
 });

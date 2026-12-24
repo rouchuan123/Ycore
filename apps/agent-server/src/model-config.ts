@@ -6,11 +6,27 @@ import {Credentials} from './credentials.js';
 import {fetchModels,initializeNetwork} from './network.js';
 import {mistralProvider} from '@earendil-works/pi-ai/providers/mistral';
 import {installModelCompatibility,MISTRAL_CHAT_COMPAT} from './model-compat.js';
+import {getSupportedThinkingLevels,type ThinkingLevelMap} from '@earendil-works/pi-ai';
 import {Store,type Settings} from './store.js';
 
 export const CHATGPT_PROVIDER='openai-codex';
 
-export type DiscoveredModel={id:string;name:string;contextWindow?:number;maxTokens?:number;input?:('text'|'image')[];reasoning?:boolean;compat?:{supportsStore:boolean;supportsReasoningEffort:boolean;maxTokensField:'max_tokens'}};
+export type DiscoveredModel={id:string;name:string;contextWindow?:number;maxTokens?:number;input?:('text'|'image')[];reasoning?:boolean;thinkingLevelMap?:ThinkingLevelMap;defaultEffort?:string;compat?:{supportsStore:boolean;supportsReasoningEffort:boolean;maxTokensField:'max_tokens'}};
+const effortNames=['minimal','low','medium','high','xhigh','max'] as const;
+export function readEfforts(item:any,host:string,api:Settings['api']){
+  const deepseek=host==='api.deepseek.com' && ['deepseek-flash','deepseek-v4-pro','deepseek-v4-flash'].includes(item.id);
+  const raw=item.effort?.supported_levels??item.supported_reasoning_efforts??item.reasoning_efforts??item.capabilities?.reasoning_efforts??item.reasoning?.supported_levels;
+  const enabled=item.capabilities?.reasoning??item.reasoning;
+  if(enabled===false)return {reasoning:false};
+  const values=Array.isArray(raw)?raw:deepseek?['low','high','max']:undefined;
+  if(!values)return typeof enabled==='boolean'?{reasoning:enabled}:{};
+  const levels=effortNames.filter(l=>values.includes(l));
+  if(!levels.length)return {reasoning:false};
+  const map:ThinkingLevelMap={off:deepseek&&api!=='openai-responses'?'off':values.includes('none')||deepseek?'none':values.includes('off')?'off':null};
+  for(const l of effortNames)map[l]=levels.includes(l)?l:null;
+  const preferred=item.effort?.default_level??item.default_reasoning_effort??item.reasoning?.default_level??(deepseek?'high':undefined);
+  return {reasoning:true,thinkingLevelMap:map,...(levels.includes(preferred)?{defaultEffort:preferred as string}:{})};
+}
 type Discovery={models:DiscoveredModel[];expires:number};
 
 type PublicPrompt={id:string;type:AuthPrompt['type'];message:string;placeholder?:string;options?:readonly {id:string;label:string;description?:string}[]};
@@ -139,7 +155,7 @@ export class ModelConfiguration {
           models.set(item.id,{id:item.id,name:typeof item.display_name==='string'?item.display_name:typeof item.name==='string'?item.name:item.id,
             ...(contextWindow?{contextWindow}:{}),...(maxTokens?{maxTokens:contextWindow?Math.min(contextWindow,maxTokens):maxTokens}:{}),
             ...(typeof item.capabilities?.vision==='boolean'?{input:item.capabilities.vision?['text','image']:['text']}:{}),
-            ...(typeof item.capabilities?.reasoning==='boolean'?{reasoning:item.capabilities.reasoning}:{}),
+            ...readEfforts(item,base.hostname,settings.api),
             ...(mistral&&(settings.api??'openai-completions')==='openai-completions'?{compat:MISTRAL_CHAT_COMPAT}:{}),
           });
         }
@@ -156,6 +172,29 @@ export class ModelConfiguration {
       if(error instanceof Error&&/^(模型列表|接口未返回)/.test(error.message))throw error;
       throw new Error('无法获取模型列表，请检查接口地址、密钥和网络；地址应包含服务商要求的版本路径，例如 /v1');
     }
+  }
+  async wordModel(settings:Settings,refresh=false){
+    const active=(await this.models()).getModel(settings.provider,settings.model);
+    if(!active)return {model:undefined,levels:[]};
+    let model=active,defaultLevel:string|undefined;
+    if(settings.mode!=='catalog'&&settings.baseUrl){
+      const key=await this.discoveryKey(settings);
+      let cache=this.discoveries.get(key);
+      if(refresh&&(!cache||cache.expires<Date.now())){
+        await this.discover(settings);
+        cache=this.discoveries.get(key);
+      }
+      const stored=await this.store.read<{providers:Record<string,{models:DiscoveredModel[]}>}>('models.json',{providers:{}});
+      const meta=(cache?.models??stored.providers[settings.provider]?.models)?.find(m=>m.id===settings.model);
+      const fallback=readEfforts({id:settings.model},new URL(settings.baseUrl).hostname,settings.api);
+      const resolved:Partial<DiscoveredModel>=meta?.reasoning!==undefined?meta:fallback;
+      if(resolved.reasoning!==undefined){
+        model={...active,reasoning:resolved.reasoning,thinkingLevelMap:resolved.thinkingLevelMap};
+        defaultLevel=resolved.defaultEffort;
+      }
+    }
+    const levels=getSupportedThinkingLevels(model);
+    return {model,levels,defaultLevel:levels.find(l=>l===defaultLevel)??(levels.includes('medium')?'medium':levels[0])};
   }
   async testConnection(settings:Settings,apiKey?:string){
     const start=Date.now();
