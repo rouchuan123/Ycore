@@ -1,65 +1,163 @@
-# 环境变量与虚拟环境
+# 本机环境与包管理器凭据。仅允许不含真实值的环境变量示例
 .env
 .env.*
 !.env.example
 !.env.*.example
-.venv/
-venv/
+.envrc
+.npmrc
+.pypirc
+.netrc
+*.local.json
+*.local.yaml
+*.local.yml
 
-# Python 缓存文件
-__pycache__/
-*.py[cod]
-*$py.class
+# 模型供应商、登录和设备信息，包括从安装目录复制出来的文件
+credentials.json
+credentials.json.*
+credentials.jsonc
+credential.key
+auth.json
+pi-auth.json
+device.json
+models.json
+models-store.json
+model-catalog.json
+settings.json
+secrets.json
+tokens.json
+*.secret
+*.key
+*.pem
+*.pfx
+*.p12
+*.snk
+*.jks
+id_rsa
+id_ed25519
 
-# 测试与工具缓存
+# YCore 本地运行数据、安装目录与 WebView2 用户配置
+.ycore/
+.ycore-web/
+.ycore-word
+.pi/
+/data/
+/Word/
+/Addin/
+WebView/
+EBWebView/
+*.WebView2/
+
+# 聊天、上下文、会话导出和数据库及其事务文件
+sessions/
+pi-sessions/
+/context/
+**/Word/context/
+session.json
+sessions.json
+history.json
+chats.json
+*.jsonl
+*.jsonl.gz
+*.sqlite
+*.sqlite3
+*.db
+*.sqlite-*
+*.sqlite3-*
+*.db-*
+
+# 本地测试样本、文档和预览。保留 test/、*.test.ts、测试脚本及其依赖清单
+/测试文件夹/
+/test-data/
+/test-files/
+/fixtures-local/
+/samples-local/
+~$*
+*.doc
+*.docx
+*.docm
+*.dotx
+*.dotm
+*.wps
+*.wpt
+*.rtf
+*.pdf
+*.xlsx
+*.pptx
+格式要求.md
+
+# 测试报告、浏览器测试和临时文件
+tmp/
+/temp/
+/%TEMP%/
+/docs/%TEMP%/
+/.pytest-tmp*/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
 .coverage
-/.superpowers/
+.coverage.*
 htmlcov/
-/tmp/
-/.pytest-tmp*/
-
-
-# 运行输出与本地数据
-/outputs/
-/.ycore/
-*.sqlite-wal
-*.sqlite-shm
-/data/vector_store/
-/data/memory/
-/data/documents/
-/data/simulated/
-/data/workspaces.json
-
-# 本地临时文件
-/%TEMP%/
-/docs/%TEMP%/
-*.tmp
+coverage/
+.nyc_output/
+test-results/
+playwright-report/
+playwright/.auth/
 *.log
+*.tmp
+*.bak
+*.old
+*.dmp
 
-# 编辑器与系统文件
+# Node、Python 和构建工具
+node_modules/
+.vite/
+*.tsbuildinfo
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+
+# 本地构建与发布产物
+/outputs/
+/dist/
+/build/
+/apps/*/dist/
+/apps/*/bin/
+/apps/*/obj/
+/installer/bin/
+/installer/obj/
+*.exe
+*.dll
+*.pdb
+*.vsto
+*.msi
+*.nupkg
+*.vsix
+*.zip
+
+# 编辑器、系统和本地工作树
 .vscode/
+.vs/
 .idea/
+*.suo
+*.user
 .DS_Store
 Thumbs.db
 .claude/
-
-# docs 白名单：仅跟踪架构文档及图片目录，其余内容仅保留本地
-/docs/*
-!/docs/architecture.md
-!/docs/images/
-!/docs/images/**
-
-# Local git worktrees
+.codex/
+/.superpowers/
 /.worktrees/
 /worktrees/
 
-# Local Web workbench
-node_modules/
-/apps/*/dist/
-*.egg-info/
-/python/word-mcp/build/
-/python/word-mcp/dist/
-/.ycore-web/
+# 仅在本地保留的项目文档
+/Word加载项使用说明.md
+/Word加载项开发计划.md
+/YCORE.md
+
+# docs 默认仅保留架构说明和项目插图。旧工作台截图不再发布
+/docs/*
+!/docs/architecture.md
+!/docs/images/
+/docs/images/workbench-preview.png

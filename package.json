@@ -1,13 +1,16 @@
 {
-  "name": "ycore-workbench",
+  "name": "ycore-word",
   "private": true,
   "type": "module",
-  "workspaces": ["apps/*"],
+  "workspaces": [
+    "apps/*"
+  ],
   "scripts": {
-    "dev": "npm run dev --workspace @ycore/agent-server",
-    "build": "npm run build --workspace @ycore/web && npm run build --workspace @ycore/agent-server",
-    "start": "npm run start --workspace @ycore/agent-server",
-    "test": "npm run test --workspace @ycore/agent-server"
+    "build": "npm run build --workspace @ycore/agent-server && pwsh.exe -NoProfile -ExecutionPolicy Bypass -File scripts/build-word.ps1",
+    "test": "npm run test --workspace @ycore/agent-server",
+    "package": "pwsh.exe -NoProfile -ExecutionPolicy Bypass -File scripts/package-word.ps1"
   },
-  "engines": {"node": ">=22.19"}
+  "engines": {
+    "node": ">=22.19"
+  }
 }
