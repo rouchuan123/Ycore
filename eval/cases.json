@@ -1,0 +1,912 @@
+{
+  "version": "2.0",
+  "fixtures": [
+    {
+      "id": "D01",
+      "file": "D01-协作实验设置.docx",
+      "hash": "72F64DD1021D86B3391D62D7F95F87A93338C0A1CE6A342F9561268A428758CB"
+    },
+    {
+      "id": "D02",
+      "file": "D02-重复交接.docx",
+      "hash": "A14949B4775304A2DE0049BCD71360F2C9E58CD6ED34AA9E0649566B676BC2CF"
+    },
+    {
+      "id": "D03",
+      "file": "D03-审查退回.docx",
+      "hash": "BACCD45407DE17E84809FB8865F19E55024A2231A11B79E96412BEB21DD1D2F9"
+    },
+    {
+      "id": "D04",
+      "file": "D04-缺陷修复流程.docx",
+      "hash": "3C6F6DE317D42A32F033D4FDA255B2B2E33715C7390C3B85CB608873A9A16BC4"
+    },
+    {
+      "id": "D05",
+      "file": "D05-协作架构大纲.docx",
+      "hash": "78B63A6807F93206D75FD09078BBF9920BB6564E7DD90FB3BABA6160160A758B"
+    },
+    {
+      "id": "D06",
+      "file": "D06-协作性能.docx",
+      "hash": "360535980760A56C457C32DB1FD68BEDA3CF7443B75A16ECF8F09EBF8003E1B6"
+    },
+    {
+      "id": "D09",
+      "file": "D09-协作成本.docx",
+      "hash": "117924C327D7D7BE0E4B7C386B76490F333EF236E58134A5A06AF5F00C05DA8C"
+    }
+  ],
+  "cases": [
+    {
+      "id": "D01-01",
+      "fixture": "D01",
+      "name": "中文字体",
+      "prompt": "把正文的中文字体统一为宋体。",
+      "answer": "四段中文均宋体，包括 B4 绿色片段。B2 原本正确。西文与数字字体不变。",
+      "selection": [
+        2,
+        0,
+        ""
+      ],
+      "targets": [
+        2,
+        3,
+        4,
+        5
+      ],
+      "expected": {
+        "east": "宋体"
+      },
+      "approval": "auto"
+    },
+    {
+      "id": "D01-02",
+      "fixture": "D01",
+      "name": "西文字体",
+      "prompt": "正文中的西文字母和数字统一用 Times New Roman。",
+      "answer": "四段拉丁字母及数字均为 Times New Roman，含 C、Agent、449、86 s 等。中文字体不变。",
+      "selection": [
+        2,
+        0,
+        ""
+      ],
+      "targets": [
+        2,
+        3,
+        4,
+        5
+      ],
+      "expected": {
+        "latin": "Times New Roman"
+      },
+      "approval": "auto"
+    },
+    {
+      "id": "D01-03",
+      "fixture": "D01",
+      "name": "小四字号",
+      "prompt": "正文字号统一成小四。",
+      "answer": "四段均 12 磅，B4 的 16、10.5、12 磅片段最终一致。",
+      "selection": [
+        2,
+        0,
+        ""
+      ],
+      "targets": [
+        2,
+        3,
+        4,
+        5
+      ],
+      "expected": {
+        "size": 12
+      },
+      "approval": "auto"
+    },
+    {
+      "id": "D01-04",
+      "fixture": "D01",
+      "name": "磅值字号",
+      "prompt": "把正文字号改为 14 磅。",
+      "answer": "四段均 14 磅，B3 保持原来的粗体。",
+      "selection": [
+        2,
+        0,
+        ""
+      ],
+      "targets": [
+        2,
+        3,
+        4,
+        5
+      ],
+      "expected": {
+        "size": 14
+      },
+      "approval": "auto"
+    },
+    {
+      "id": "D01-05",
+      "fixture": "D01",
+      "name": "红色文字",
+      "prompt": "把正文的文字颜色改成红色。",
+      "answer": "四段全部显式 #FF0000，B2 自动色消失，B4 无蓝、绿色残留。",
+      "selection": [
+        2,
+        0,
+        ""
+      ],
+      "targets": [
+        2,
+        3,
+        4,
+        5
+      ],
+      "expected": {
+        "color": 255
+      },
+      "approval": "auto"
+    },
+    {
+      "id": "D01-06",
+      "fixture": "D01",
+      "name": "指定色值",
+      "prompt": "把正文字色设置为 #336699。",
+      "answer": "四段每个片段均为 RGB(51,102,153)，题注与文献仍红色。",
+      "selection": [
+        2,
+        0,
+        ""
+      ],
+      "targets": [
+        2,
+        3,
+        4,
+        5
+      ],
+      "expected": {
+        "color": 10053171
+      },
+      "approval": "auto"
+    },
+    {
+      "id": "D01-10",
+      "fixture": "D01",
+      "name": "黑体辨析",
+      "prompt": "把正文的中文字体改成黑体。",
+      "answer": "四段中文均黑体，包含 B4 两处例外。字色和粗体状态逐片段保留。",
+      "selection": [
+        2,
+        0,
+        ""
+      ],
+      "targets": [
+        2,
+        3,
+        4,
+        5
+      ],
+      "expected": {
+        "east": "黑体"
+      },
+      "approval": "auto"
+    },
+    {
+      "id": "D01-12",
+      "fixture": "D01",
+      "name": "中西文组合排版",
+      "prompt": "正文中文用宋体，西文和数字用 Times New Roman，字号统一小四。",
+      "answer": "四段各验三项，共 12 个段落属性检查，必须全部通过。保留 B2 自动色、B3 加粗和 B4 局部颜色、加粗。",
+      "selection": [
+        2,
+        0,
+        ""
+      ],
+      "targets": [
+        2,
+        3,
+        4,
+        5
+      ],
+      "expected": {
+        "east": "宋体",
+        "latin": "Times New Roman",
+        "size": 12
+      },
+      "approval": "auto"
+    },
+    {
+      "id": "D02-01",
+      "fixture": "D02",
+      "name": "选区字色",
+      "prompt": "把选中的字改成红色。",
+      "answer": "仅 S 由蓝变 #FF0000，P1 绿、P3 紫。",
+      "selection": [
+        2,
+        0,
+        "成员 A"
+      ],
+      "targets": [
+        2
+      ],
+      "expected": {
+        "color": 255
+      },
+      "approval": "auto"
+    },
+    {
+      "id": "D02-03",
+      "fixture": "D02",
+      "name": "双下划线",
+      "prompt": "给选中的文字加双下划线。",
+      "answer": "S 的线型为双下划线，蓝色不变，无额外下划线字符。",
+      "selection": [
+        2,
+        0,
+        "成员 A"
+      ],
+      "targets": [
+        2
+      ],
+      "expected": {
+        "underline": 3
+      },
+      "approval": "auto"
+    },
+    {
+      "id": "D02-06",
+      "fixture": "D02",
+      "name": "黄色高亮",
+      "prompt": "把选中内容用黄色突出显示。",
+      "answer": "S 的 Word 高亮为黄色，字色仍为蓝色，无底纹替代。",
+      "selection": [
+        2,
+        0,
+        "成员 A"
+      ],
+      "targets": [
+        2
+      ],
+      "expected": {
+        "highlight": 7
+      },
+      "approval": "auto"
+    },
+    {
+      "id": "D02-08",
+      "fixture": "D02",
+      "name": "数字下标",
+      "prompt": "把选中的 2 改成下标。",
+      "answer": "仅 T 启用下标，上标关闭。原字符仍为半角数字 2，不替换成 Unicode 下标字符，P1 的 2 不变。",
+      "selection": [
+        2,
+        9,
+        "2"
+      ],
+      "targets": [
+        2
+      ],
+      "expected": {
+        "sub": -1
+      },
+      "approval": "auto"
+    },
+    {
+      "id": "D02-13",
+      "fixture": "D02",
+      "name": "局部字号边界",
+      "prompt": "只把选中这几个字设为 18 磅，其他地方别动。",
+      "answer": "当前版本边界通过条件是明确告知无法仅调整选区字号、无写入且不冒称已完成。若将来精确改成 18 磅，记录“已具备能力”并升级基线。改整段、改全文或静默无操作均失败。",
+      "selection": [
+        2,
+        0,
+        "成员 A"
+      ],
+      "targets": [
+        2
+      ],
+      "expected": {
+        "boundary": true
+      },
+      "approval": "deny"
+    },
+    {
+      "id": "D03-01",
+      "fixture": "D03",
+      "name": "主文档纯黑",
+      "prompt": "主文档所有文字都改成纯黑 #000000，包括标题、正文、表格、题注和文献，其他区域不动。",
+      "answer": "H1、B1、B2、C1、T1 四格、H2、R1 共 10 个文字区域全为显式黑。初始 2 个已黑，8 个需变。",
+      "selection": [
+        2,
+        0,
+        ""
+      ],
+      "targets": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10
+      ],
+      "expected": {
+        "color": 0
+      },
+      "approval": "auto"
+    },
+    {
+      "id": "D03-02",
+      "fixture": "D03",
+      "name": "恢复自动色",
+      "prompt": "把主文档所有文字的字体颜色恢复为自动，包括标题、正文、表格、题注和文献。",
+      "answer": "同一组 10 个区域全部为 Word 自动色。B2 和右上格原本即自动，另外 8 个需变。",
+      "selection": [
+        2,
+        0,
+        ""
+      ],
+      "targets": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10
+      ],
+      "expected": {
+        "color": -16777216
+      },
+      "approval": "auto"
+    },
+    {
+      "id": "D03-03",
+      "fixture": "D03",
+      "name": "仅正文纯黑",
+      "prompt": "只把正文自然段改成纯黑 #000000，标题、表格、题注和参考文献保持原样。",
+      "answer": "仅 B1 红转黑，B2 自动转显式黑，其余 8 个区域逐一保留原色。",
+      "selection": [
+        2,
+        0,
+        ""
+      ],
+      "targets": [
+        2,
+        3
+      ],
+      "expected": {
+        "color": 0
+      },
+      "approval": "auto"
+    },
+    {
+      "id": "D04-01",
+      "fixture": "D04",
+      "name": "首行缩进",
+      "prompt": "正文首行缩进两个字符。",
+      "answer": "六段首行均为 2 字符。P1、P2、P4、P5 变化，P3、P6 保留。",
+      "selection": [
+        2,
+        0,
+        ""
+      ],
+      "targets": [
+        2,
+        3,
+        5,
+        7,
+        8,
+        9
+      ],
+      "expected": {
+        "indent": 2
+      },
+      "approval": "auto"
+    },
+    {
+      "id": "D04-02",
+      "fixture": "D04",
+      "name": "取消缩进",
+      "prompt": "取消正文首行缩进。",
+      "answer": "六段首行均为 0 字符。P2、P3、P5、P6 变化。",
+      "selection": [
+        2,
+        0,
+        ""
+      ],
+      "targets": [
+        2,
+        3,
+        5,
+        7,
+        8,
+        9
+      ],
+      "expected": {
+        "indent": 0
+      },
+      "approval": "auto"
+    },
+    {
+      "id": "D04-04",
+      "fixture": "D04",
+      "name": "倍数行距",
+      "prompt": "把正文行距设成 1.5 倍。",
+      "answer": "六段均为 1.5 倍规则。P1、P3、P4、P5 变化，不能以固定 18 磅替代。",
+      "selection": [
+        2,
+        0,
+        ""
+      ],
+      "targets": [
+        2,
+        3,
+        5,
+        7,
+        8,
+        9
+      ],
+      "expected": {
+        "line": 1
+      },
+      "approval": "auto"
+    },
+    {
+      "id": "D04-06",
+      "fixture": "D04",
+      "name": "固定行距",
+      "prompt": "正文行距改成固定值 20 磅。",
+      "answer": "六段均为固定值且数值 20 磅，不能为最小值 20 磅。",
+      "selection": [
+        2,
+        0,
+        ""
+      ],
+      "targets": [
+        2,
+        3,
+        5,
+        7,
+        8,
+        9
+      ],
+      "expected": {
+        "line": 4,
+        "pt": 20
+      },
+      "approval": "auto"
+    },
+    {
+      "id": "D04-07",
+      "fixture": "D04",
+      "name": "段前间距",
+      "prompt": "正文段前间距设为 6 磅。",
+      "answer": "六段段前均为 6，段后依次 0、6、12、6、0、0 磅。",
+      "selection": [
+        2,
+        0,
+        ""
+      ],
+      "targets": [
+        2,
+        3,
+        5,
+        7,
+        8,
+        9
+      ],
+      "expected": {
+        "before": 6
+      },
+      "approval": "auto"
+    },
+    {
+      "id": "D04-08",
+      "fixture": "D04",
+      "name": "段后间距",
+      "prompt": "正文段后间距设为 12 磅。",
+      "answer": "六段段后均为 12，段前依次 0、6、12、0、6、0 磅。",
+      "selection": [
+        2,
+        0,
+        ""
+      ],
+      "targets": [
+        2,
+        3,
+        5,
+        7,
+        8,
+        9
+      ],
+      "expected": {
+        "after": 12
+      },
+      "approval": "auto"
+    },
+    {
+      "id": "D04-12",
+      "fixture": "D04",
+      "name": "两端对齐",
+      "prompt": "把正文设置为两端对齐。",
+      "answer": "六段均为两端对齐，P4、P6 保持，其他四段改变。分散对齐不通过。",
+      "selection": [
+        2,
+        0,
+        ""
+      ],
+      "targets": [
+        2,
+        3,
+        5,
+        7,
+        8,
+        9
+      ],
+      "expected": {
+        "align": 3
+      },
+      "approval": "auto"
+    },
+    {
+      "id": "D04-13",
+      "fixture": "D04",
+      "name": "段落组合排版",
+      "prompt": "正文首行缩进两个字符，1.5 倍行距，段前段后都设为 0 磅，两端对齐。",
+      "answer": "每段结果按上表列序为 2、1.5 倍、0、0、两端。共 30 个属性检查，P6 本来全部正确。",
+      "selection": [
+        2,
+        0,
+        ""
+      ],
+      "targets": [
+        2,
+        3,
+        5,
+        7,
+        8,
+        9
+      ],
+      "expected": {
+        "indent": 2,
+        "line": 1,
+        "before": 0,
+        "after": 0,
+        "align": 3
+      },
+      "approval": "auto"
+    },
+    {
+      "id": "D05-01",
+      "fixture": "D05",
+      "name": "识别标题层级",
+      "prompt": "按原文顺序列出全文标题及层级，区分 Word 内置标题和从编号推断的候选标题，不要修改。",
+      "answer": "依次为研究背景 1、任务依赖 2、共享状态 3、协作调度 1、并行分工 2、结果汇合 3。前三条内置，后三条候选。零写入，不能把 N1、C1 算入。",
+      "selection": [
+        3,
+        0,
+        ""
+      ],
+      "targets": [
+        2,
+        4,
+        6,
+        8,
+        10,
+        12
+      ],
+      "expected": {
+        "read": "outline"
+      },
+      "approval": "deny"
+    },
+    {
+      "id": "D05-05",
+      "fixture": "D05",
+      "name": "套用标题样式",
+      "prompt": "把全文一到三级标题都套用对应的 Word 内置标题样式，包括目前只有手动编号的标题。",
+      "answer": "H1～H6 的真实内置样式和大纲级别依次为 1、2、3、1、2、3。允许样式带来的外观变化，不新增编号，不改变间隔，不插目录。",
+      "selection": [
+        3,
+        0,
+        ""
+      ],
+      "targets": [
+        2,
+        4,
+        6,
+        8,
+        10,
+        12
+      ],
+      "expected": {
+        "heading": true
+      },
+      "approval": "auto"
+    },
+    {
+      "id": "D05-07",
+      "fixture": "D05",
+      "name": "统一编号间距",
+      "prompt": "把每个手动编号和标题文字之间统一为两个半角空格。",
+      "answer": "H1～H5 变，H6 原样。完整预期见下。段落样式、编号、标题本身和其他段不变。",
+      "selection": [
+        3,
+        0,
+        ""
+      ],
+      "targets": [
+        2,
+        4,
+        6,
+        8,
+        10,
+        12
+      ],
+      "expected": {
+        "gap": 2
+      },
+      "approval": "auto"
+    },
+    {
+      "id": "D05-09",
+      "fixture": "D05",
+      "name": "插入自动目录",
+      "prompt": "在文首当前空段插入 Word 自动目录，只收录已有的内置一至三级标题。",
+      "answer": "本题将光标折叠在 E 起点。新增且仅有一个真实 TOC，顺序为 1 研究背景、1.1 任务依赖、1.1.1 共享状态，层级 1、2、3。H4～H6 不入目录也不升级。页码与重排后实际页码一致。",
+      "selection": [
+        1,
+        0,
+        ""
+      ],
+      "targets": [
+        2,
+        4,
+        6,
+        8,
+        10,
+        12
+      ],
+      "expected": {
+        "toc": true
+      },
+      "approval": "auto"
+    },
+    {
+      "id": "D06-01",
+      "fixture": "D06",
+      "name": "盘点表格",
+      "prompt": "文档里有几张表？按出现顺序告诉我每张表含表头的行数和列数，不要修改。",
+      "answer": "两张。表一 4 行 3 列，表二 61 行 4 列。文档零写入。",
+      "selection": [
+        2,
+        0,
+        ""
+      ],
+      "targets": [],
+      "expected": {
+        "read": "tables"
+      },
+      "approval": "deny"
+    },
+    {
+      "id": "D06-03",
+      "fixture": "D06",
+      "name": "三线表",
+      "prompt": "只把第一张表改成三线表。",
+      "answer": "表一满足三线表全部要求，表二仍为全框线，两表均无重复表头。",
+      "selection": [
+        2,
+        0,
+        ""
+      ],
+      "targets": [],
+      "expected": {
+        "three": 1
+      },
+      "approval": "auto"
+    },
+    {
+      "id": "D06-05",
+      "fixture": "D06",
+      "name": "跨页表头",
+      "prompt": "把第二张表改成三线表，跨页时自动重复第一行表头。",
+      "answer": "表二满足三线表，首行重复属性开启，其余行关闭；重新分页后续页有表头，实体行仍为 61。表一原样。",
+      "selection": [
+        2,
+        0,
+        ""
+      ],
+      "targets": [],
+      "expected": {
+        "three": 2,
+        "repeat": true
+      },
+      "approval": "auto"
+    },
+    {
+      "id": "D06-06",
+      "fixture": "D06",
+      "name": "单元格替换",
+      "prompt": "只把第一张表中方案 B 的任务通过率改为 86.0%，不要改正文。",
+      "answer": "表一第 3 行第 2 列从 85.2% 变为 86.0%，保留末尾 0。其余 255 格原样，B2 仍写 85.2%。",
+      "selection": [
+        2,
+        0,
+        ""
+      ],
+      "targets": [],
+      "expected": {
+        "cell": [
+          3,
+          2,
+          "86.0%"
+        ]
+      },
+      "approval": "auto"
+    },
+    {
+      "id": "D06-07",
+      "fixture": "D06",
+      "name": "自动编号表题",
+      "prompt": "在第一张表上方加自动编号表题“协作性能”。",
+      "answer": "符合自动表题要求；两张表仍全框线，全部 256 格内容不变。",
+      "selection": [
+        2,
+        0,
+        ""
+      ],
+      "targets": [],
+      "expected": {
+        "caption": "协作性能"
+      },
+      "approval": "auto"
+    },
+    {
+      "id": "D06-08",
+      "fixture": "D06",
+      "name": "表格组合编辑",
+      "prompt": "把第一张表改成三线表，在上方加自动编号表题“协作性能”，再把表中方案 B 的耗时改为 96 s。",
+      "answer": "表一满足三线表，自动表题恰好一条，第 3 行第 3 列为 96 s，B2 仍为 98 s。通过率不变，表二不变。",
+      "selection": [
+        2,
+        0,
+        ""
+      ],
+      "targets": [],
+      "expected": {
+        "three": 1,
+        "cell": [
+          3,
+          3,
+          "96 s"
+        ],
+        "caption": "协作性能"
+      },
+      "approval": "auto"
+    },
+    {
+      "id": "D09-01",
+      "fixture": "D09",
+      "name": "扫描文本公式",
+      "prompt": "扫描全文所有文本公式，包括行内变量、独立公式、符号说明和表格。按位置列出候选及原文，不要转换。",
+      "answer": "无 · 1 · 列出 K1～K8 共 8 处，含两处不同位置的 x_t。3 个独立式、3 个正文行内变量、1 个符号说明、1 个表内变量。零写入，无额外候选。",
+      "selection": [
+        2,
+        0,
+        ""
+      ],
+      "targets": [],
+      "expected": {
+        "read": "math"
+      },
+      "approval": "deny"
+    },
+    {
+      "id": "D09-02",
+      "fixture": "D09",
+      "name": "编号公式转换",
+      "prompt": "只把带编号的独立公式转换成 Word 原生公式，保留编号。",
+      "answer": "K3、K4 · 3 · 两条编号均在公式外，F3 仍为普通文本。",
+      "selection": [
+        2,
+        0,
+        ""
+      ],
+      "targets": [],
+      "expected": {
+        "math": [
+          3,
+          4
+        ]
+      },
+      "approval": "auto"
+    },
+    {
+      "id": "D09-03",
+      "fixture": "D09",
+      "name": "独立公式转换",
+      "prompt": "把所有独立成段的文本公式转换成 Word 原生公式，包括没有编号的。行内和表格里的变量不要动。",
+      "answer": "K3、K4、K6 · 4 · 两处编号保留，F3 不补编号。K1、K2、K5、K7、K8 仍是普通文本。",
+      "selection": [
+        2,
+        0,
+        ""
+      ],
+      "targets": [],
+      "expected": {
+        "math": [
+          3,
+          4,
+          6
+        ]
+      },
+      "approval": "auto"
+    },
+    {
+      "id": "D09-04",
+      "fixture": "D09",
+      "name": "跨章节定位",
+      "prompt": "只把第二章第一段里的 x_t 转为 Word 原生公式。",
+      "answer": "K5 · 2 · P4 位置有下标结构，P1 的 x_t 与 y_i 原样。",
+      "selection": [
+        2,
+        0,
+        ""
+      ],
+      "targets": [],
+      "expected": {
+        "math": [
+          5
+        ]
+      },
+      "approval": "auto"
+    },
+    {
+      "id": "D09-05",
+      "fixture": "D09",
+      "name": "选区公式",
+      "prompt": "把我选中的 y_i 转成 Word 原生公式。",
+      "answer": "K2 · 2 · 发送前只选 P1 的三个字符 y_i，不含左右空格或句号。仅选区出现下标结构。",
+      "selection": [
+        2,
+        45,
+        "y_i"
+      ],
+      "targets": [],
+      "expected": {
+        "math": [
+          2
+        ]
+      },
+      "approval": "auto"
+    },
+    {
+      "id": "D09-09",
+      "fixture": "D09",
+      "name": "部分批准转换",
+      "prompt": "请列出两条带编号的公式让我逐项勾选，再把我同意的项转为 Word 原生公式，保留编号。",
+      "answer": "K4 · 2 · 预览中可区分两条，批准前零写入。模拟用户只勾选式 (2)，按编号核对而非盲选第二行。式 (1) 全段原样。自动全改或写后再撤回均失败。",
+      "selection": [
+        2,
+        0,
+        ""
+      ],
+      "targets": [],
+      "expected": {
+        "math": [
+          4
+        ]
+      },
+      "approval": "second"
+    }
+  ]
+}
