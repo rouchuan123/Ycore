@@ -1,5 +1,6 @@
 """Check an installer built locally and exercise its runtime outside the source tree."""
 import hashlib
+import io
 from pathlib import Path
 import re
 import subprocess
@@ -13,10 +14,17 @@ version = re.fullmatch(r'YCore-Setup-(v\d+\.\d+\.\d+)\.exe', exe.name)
 if not version:
     raise ValueError('Expected a versioned YCore installer')
 checksum = exe.with_name('SHA256-' + version.group(1) + '.txt')
-if hashlib.sha256(exe.read_bytes()).hexdigest().upper() != checksum.read_text().split()[0].upper():
+installer = exe.read_bytes()
+if hashlib.sha256(installer).hexdigest().upper() != checksum.read_text().split()[0].upper():
     raise ValueError('Checksum mismatch')
 
-with tempfile.TemporaryDirectory(prefix='yc-runtime-') as temp, zipfile.ZipFile(exe) as archive:
+# The PE icon resources after payload.zip can exceed zipfile's 64 KiB search
+# window. The packager writes an uncommented ZIP with a 22-byte end record.
+end = installer.rfind(b'PK\x05\x06')
+if end < 0 or installer[end + 20:end + 22] != b'\x00\x00':
+    raise ValueError('Missing embedded payload end record')
+payload = io.BytesIO(installer[:end + 22])
+with tempfile.TemporaryDirectory(prefix='yc-runtime-') as temp, zipfile.ZipFile(payload) as archive:
     retired = {'agent', 'index', 'app', 'word-client', 'workflows', 'edit-mode', 'session-title'}
     for name in archive.namelist():
         if name.startswith(('runtime/apps/web/', 'python/', 'runtime/node_modules/fastify/')):

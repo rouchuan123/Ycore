@@ -20,6 +20,7 @@ $files=@("$pia/office/15.0.0.0__71e9bce111e9429c/office.dll","$pia/Microsoft.Off
 $files+=@('Microsoft.Office.Tools','Microsoft.Office.Tools.Common','Microsoft.Office.Tools.Word','Microsoft.Office.Tools.Common.v4.0.Utilities','Microsoft.VisualStudio.Tools.Applications.Runtime','Microsoft.Office.Tools.v4.0.Framework') | ForEach-Object {"$refs/$_.dll"}
 $files+="$web/Microsoft.Web.WebView2.Core.dll","$web/Microsoft.Web.WebView2.WinForms.dll"
 $arguments=$files | ForEach-Object {"/r:$_"}
+$arguments+="/resource:$root\assets\YCore.ico,YCore.ico"
 Copy-Item "$refs/Microsoft.Office.Tools.Common.v4.0.Utilities.dll","$web/Microsoft.Web.WebView2.Core.dll","$web/Microsoft.Web.WebView2.WinForms.dll","$cache/web/runtimes/win-x64/native/WebView2Loader.dll" $out -Force
 if($Probe){$arguments+="/define:WORD_PROBE";$arguments+="$PSScriptRoot\WordProbe.cs"}
 & "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" /nologo /target:library /optimize+ /codepage:65001 "/out:$out/YCore.dll" @arguments /r:System.Web.Extensions.dll /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll /r:System.Xml.Linq.dll (Get-ChildItem "$root/apps/word-addin/*.cs").FullName

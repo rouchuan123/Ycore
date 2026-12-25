@@ -29,9 +29,9 @@ try {
     python scripts/package-word.py
     if($LASTEXITCODE){throw 'Packaging failed'}
     New-Item -ItemType Directory -Force outputs/Word |Out-Null
-    & "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll /r:System.Xml.Linq.dll "/resource:$cache\payload.zip,payload.zip" "/out:$root\outputs\Word\YCore-Setup-v0.2.0.exe" "$root\installer\Setup.cs" "$root\installer\Location.cs" "$root\installer\Prerequisites.cs" "$root\installer\Verification.cs"
+    & "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" /nologo /target:winexe "/win32icon:$root\assets\YCore.ico" /platform:x64 /optimize+ /codepage:65001 /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll /r:System.Xml.Linq.dll "/resource:$cache\payload.zip,payload.zip" "/out:$root\outputs\Word\YCore-Setup-v0.2.1.exe" "$root\installer\Setup.cs" "$root\installer\Location.cs" "$root\installer\Prerequisites.cs" "$root\installer\Verification.cs"
     if($LASTEXITCODE){throw 'Installer build failed'}
-    $digest=Get-FileHash outputs/Word/YCore-Setup-v0.2.0.exe
-    "$($digest.Hash)  YCore-Setup-v0.2.0.exe" | Set-Content outputs/Word/SHA256-v0.2.0.txt -Encoding ascii
+    $digest=Get-FileHash outputs/Word/YCore-Setup-v0.2.1.exe
+    "$($digest.Hash)  YCore-Setup-v0.2.1.exe" | Set-Content outputs/Word/SHA256-v0.2.1.txt -Encoding ascii
     $digest
 } finally {Pop-Location}
