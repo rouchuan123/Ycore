@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Xml.Linq;
 using System.Collections.Generic;
 using System.Text.RegularExpressions;
 using Word=Microsoft.Office.Interop.Word;
@@ -52,7 +53,7 @@ namespace YCore {
                     }
                     case "tables":{
                         var table=doc.Tables[i];
-                        list.Add(new {i,start=table.Range.Start,end=table.Range.End,uniform=table.Uniform,cells=table.Range.Cells.Count});
+                        list.Add(new {i,start=table.Range.Start,end=table.Range.End,uniform=SimpleGrid(table),cells=table.Range.Cells.Count});
                         break;
                     }
                     case "bookmarks":{
@@ -96,9 +97,27 @@ namespace YCore {
             if(!new[]{.5f,.75f,1f,1.5f,2.25f,3f}.Contains(value))throw new InvalidOperationException("边框宽度不支持");
             return (Word.WdLineWidth)(int)(value*8);
         }
+        // Word can report Uniform=false for a rectangular table. Verify both
+        // the live cell count and the saved grid before addressing cells by index.
+        internal static bool SimpleGrid(Word.Table table){
+            try {
+                var range=table.Range;
+                if(table.NestingLevel!=1||range.Tables.Count!=1)return false;
+                int rows=table.Rows.Count,cols=table.Columns.Count;
+                if(rows<1||cols<1||range.Cells.Count!=(long)rows*cols)return false;
+                XNamespace w="http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+                var body=XDocument.Parse(range.WordOpenXML).Descendants(w+"body").Single();
+                var grid=body.Descendants(w+"tbl").Single();
+                if(grid.Element(w+"tblGrid").Elements(w+"gridCol").Count()!=cols)return false;
+                var lines=grid.Elements(w+"tr").ToList();
+                if(lines.Count!=rows||lines.Any(r=>r.Elements(w+"tc").Count()!=cols))return false;
+                return !grid.Descendants().Any(e=>e.Name==w+"vMerge"||e.Name==w+"hMerge"||
+                    e.Name==w+"gridSpan"||e.Name==w+"gridBefore"||e.Name==w+"gridAfter");
+            }catch(Exception){return false;}
+        }
         object ThreeLines(int index,Map args){
             var table=doc.Tables[index];
-            if(!table.Uniform||table.NestingLevel!=1||table.Range.Tables.Count>1||table.Rows.Count<2||
+            if(!SimpleGrid(table)||table.Rows.Count<2||
                 table.Range.Revisions.Count>0||table.Range.ContentControls.Count>0||table.Range.Cells.Count!=table.Rows.Count*table.Columns.Count)
                 throw new InvalidOperationException("三线表仅支持两行以上、无嵌套或合并的普通表格");
             string before=table.Range.Text;
@@ -143,7 +162,7 @@ namespace YCore {
                 if(operation=="threeLineTable")return ThreeLines(index,args);
                 if(operation=="setCell"){
                     var table=doc.Tables[Convert.ToInt32(args["table"])];
-                    if(!table.Uniform||table.NestingLevel!=1||table.Range.Tables.Count>1||text.Contains("\r")||!args.ContainsKey("text")||!args.ContainsKey("original"))
+                    if(!SimpleGrid(table)||text.Contains("\r")||!args.ContainsKey("text")||!args.ContainsKey("original"))
                         throw new InvalidOperationException("仅支持普通表格中的单段文字");
                     var cell=table.Range.Cells[index];
                     var content=cell.Range.Duplicate;

@@ -28,6 +28,7 @@ export async function loadSkills(){
   return skills;
 }
 export type Turn={
+  observe?:(event:{kind:'call'|'receipt'|'usage';name:string;data:unknown;id?:string})=>void;
   templates:{list:()=>string[];read:(name:string)=>any;save:(name:string,rules:object)=>void};
   doi?:typeof lookupDoi;
   decision:{indices?:number[];formatCopy?:boolean};
@@ -507,6 +508,12 @@ export async function executeWordTurn(t:Turn){
     line='';
   }
   const off=session.subscribe(e=>{
+    if(t.observe){
+      if(e.type==='tool_execution_start')t.observe({kind:'call',name:e.toolName,data:e.args,id:e.toolCallId});
+      if(e.type==='tool_execution_end')t.observe({kind:'receipt',name:e.toolName,data:{error:e.isError,result:e.result},id:e.toolCallId});
+      if(e.type==='message_end'&&e.message.role==='assistant')
+        t.observe({kind:'usage',name:e.message.model,data:e.message.usage});
+    }
     if(e.type==='message_update'&&e.assistantMessageEvent.type==='text_delta'){
       const delta=e.assistantMessageEvent.delta;
       if(!coverage.active)t.delta(delta);

@@ -1,0 +1,345 @@
+import { createServer } from 'node:http'
+import { DatabaseSync } from 'node:sqlite'
+import { randomUUID, createHash } from 'node:crypto'
+import { mkdirSync, readFileSync, existsSync, createReadStream, writeFileSync } from 'node:fs'
+import { join, resolve, extname } from 'node:path'
+import { spawn, execFileSync } from 'node:child_process'
+import { catalog, efforts, execute, models, suite, fixture, root, safe, version } from './runner.mjs'
+import { WordHost } from './word.mjs'
+
+const port = Number(process.env.YCORE_EVAL_PORT || 5174)
+const origin = 'http://127.0.0.1:' + port
+mkdirSync(root, { recursive: true })
+const db = new DatabaseSync(join(root, 'eval.db'))
+db.exec(
+  'PRAGMA journal_mode=WAL;CREATE TABLE IF NOT EXISTS batches(id TEXT PRIMARY KEY, started INTEGER, summary TEXT);CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY,detail TEXT)',
+)
+const history = () =>
+  db
+    .prepare('SELECT summary FROM batches ORDER BY started DESC')
+    .all()
+    .map((x) => JSON.parse(x.summary))
+const detail = (id) => JSON.parse(db.prepare('SELECT detail FROM tasks WHERE id=?').get(id)?.detail || 'null')
+const clients = new Set()
+let batch, control, host, resume, updateTimer
+function notify() {
+  if (!updateTimer)
+    updateTimer = setTimeout(() => {
+      for (const res of clients) res.write('data: refresh\n\n')
+      updateTimer = null
+    }, 200)
+}
+function brief(t) {
+  const { reply, trace, checks, ...other } = t
+  const attrs = checks?.filter((x) => x.group === '目标') || []
+  return {
+    ...other,
+    last: trace?.at(-1)?.name,
+    correct: attrs.filter((x) => x.ok).length,
+    total: attrs.length,
+    changed: attrs.filter((x) => x.needed).length,
+    fixed: attrs.filter((x) => x.needed && x.ok).length,
+    unintended: !!checks?.some((x) => x.group === '保护' && !x.ok),
+    issue: checks?.find((x) => !x.ok)?.name,
+  }
+}
+function summary(b) {
+  return { ...b, tasks: b.tasks.map(brief) }
+}
+function save(b, task) {
+  db.exec('BEGIN')
+  try {
+    if (task) db.prepare('INSERT OR REPLACE INTO tasks VALUES (?,?)').run(task.id, JSON.stringify(task))
+    db.prepare('INSERT OR REPLACE INTO batches VALUES (?,?,?)').run(
+      b.id,
+      b.started,
+      JSON.stringify(summary(b)),
+    )
+    db.exec('COMMIT')
+  } catch (e) {
+    db.exec('ROLLBACK')
+    throw e
+  }
+  notify()
+}
+function requireValue(ok, message = '请求参数无效') {
+  if (!ok) throw Error(message)
+}
+async function start(p) {
+  requireValue(!batch, '已有评测正在运行')
+  requireValue(Array.isArray(p.models) && p.models.length > 0 && p.models.length <= 12, '请选择模型')
+  requireValue(
+    Array.isArray(p.ids) && p.ids.length && p.ids.every((id) => suite.cases.some((c) => c.id === id)),
+    '请选择评测项',
+  )
+  requireValue(
+    Number.isInteger(p.repeat) &&
+      p.repeat >= 1 &&
+      p.repeat <= 20 &&
+      Number.isInteger(p.timeout) &&
+      p.timeout >= 10 &&
+      p.timeout <= 1800,
+  )
+  const selected = suite.cases.filter((c) => p.ids.includes(c.id))
+  for (const c of selected) fixture(c.fixture)
+  const configs = []
+  for (const { provider, model, level } of p.models) {
+    requireValue(typeof provider === 'string' && typeof model === 'string')
+    const { levels, defaultLevel } = await efforts({ provider, model })
+    requireValue(!level || levels.includes(level), '模型不支持该思考强度')
+    const config = { provider, model, level: level || defaultLevel }
+    requireValue(!configs.some((x) => JSON.stringify(x) === JSON.stringify(config)), '请移除重复模型配置')
+    configs.push(config)
+  }
+  const tasks = []
+  for (let i = 1; i <= p.repeat; i++)
+    for (const c of selected)
+      for (const config of configs)
+        tasks.push({
+          id: randomUUID(),
+          caseId: c.id,
+          config,
+          repeat: i,
+          status: 'WAIT',
+          tools: 0,
+          tokens: null,
+          reply: '',
+          trace: [],
+        })
+  requireValue(!batch, '已有评测正在运行')
+  const git = (args) => {
+    try {
+      return execFileSync('git', args, {
+        encoding: 'utf8',
+        windowsHide: true,
+        stdio: ['ignore', 'pipe', 'ignore'],
+      }).trim()
+    } catch {
+      return 'unknown'
+    }
+  }
+  const b = {
+    id: randomUUID(),
+    name: String(p.name || 'Word 基础评测')
+      .trim()
+      .slice(0, 88),
+    started: Date.now(),
+    status: 'RUNNING',
+    access: p.access === 'full' ? 'full' : 'ask',
+    visible: p.visible === true,
+    timeout: p.timeout,
+    repeat: p.repeat,
+    models: configs,
+    cases: selected,
+    tasks,
+    version: {
+      ...version,
+      git: git(['rev-parse', '--short', 'HEAD']),
+      dirty: !!git(['status', '--porcelain']),
+      suiteVersion: suite.version,
+      fixtures: suite.fixtures.map((f) => f.hash),
+      runner: createHash('sha256').update(readFileSync('apps/eval-server/runner.mjs')).digest('hex'),
+    },
+  }
+  save(b)
+  batch = b
+  void work(b).catch((e) => console.error(safe(e.message)))
+  return b.id
+}
+async function work(b) {
+  try {
+    for (const t of b.tasks) {
+      if (b.status === 'PAUSED') await new Promise((r) => (resume = r))
+      if (b.status === 'STOPPING') break
+      if (t.status !== 'WAIT') continue
+      if (!host || host.closed) host = new WordHost()
+      t.status = 'RUNNING'
+      t.started = Date.now()
+      control = {}
+      save(b, t)
+      await execute(t, b, host, notify, control)
+      control = null
+      save(b, t)
+      if (t.files) writeFileSync(join(root, 'runs', b.id, t.id, 'result.json'), JSON.stringify(t, null, 2))
+    }
+    b.status = b.status === 'STOPPING' ? 'CANCELLED' : 'DONE'
+  } catch (e) {
+    b.status = 'ERROR'
+    b.error = safe(e.message)
+  } finally {
+    host?.close()
+    host = null
+    resume = null
+    control = null
+    for (const t of b.tasks) if (['WAIT', 'RUNNING'].includes(t.status)) t.status = 'CANCELLED'
+    b.ended = Date.now()
+    batch = null
+    save(b)
+  }
+}
+function action(p) {
+  requireValue(batch && batch.id === p.id, '评测已结束')
+  if (p.action === 'pause' && batch.status === 'RUNNING') batch.status = 'PAUSED'
+  else if (p.action === 'resume' && batch.status === 'PAUSED') {
+    batch.status = 'RUNNING'
+    resume?.()
+    resume = null
+  } else if (p.action === 'stop') {
+    batch.status = 'STOPPING'
+    control?.stop?.('CANCELLED')
+    resume?.()
+  } else if (
+    p.action === 'skip' &&
+    control &&
+    batch.tasks.some((t) => t.id === p.task && t.status === 'RUNNING')
+  )
+    control.stop('SKIPPED')
+  else throw Error('任务状态已改变')
+  save(batch)
+}
+const web = resolve('apps/eval-web/dist')
+const server = createServer(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store')
+  res.setHeader('X-Content-Type-Options', 'nosniff')
+  res.setHeader(
+    'Content-Security-Policy',
+    "default-src 'self'; frame-ancestors 'none'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'",
+  )
+  res.setHeader('Cross-Origin-Resource-Policy', 'same-origin')
+  const send = (o) => {
+    res.setHeader('Content-Type', 'application/json; charset=utf-8')
+    res.end(JSON.stringify(o))
+  }
+  try {
+    requireValue(
+      req.headers.host === '127.0.0.1:' + port &&
+        (!req.headers.origin || req.headers.origin === origin) &&
+        (!req.headers['sec-fetch-site'] || ['none', 'same-origin'].includes(req.headers['sec-fetch-site'])),
+      '仅限本机页面访问',
+    )
+    const url = new URL(req.url, origin),
+      path = url.pathname,
+      q = url.searchParams
+    if (req.method === 'POST') {
+      requireValue(req.headers.origin === origin && req.headers['content-type'] === 'application/json')
+      let raw = ''
+      req.setEncoding('utf8')
+      for await (const part of req) {
+        raw += part
+        requireValue(raw.length < 64000)
+      }
+      const p = JSON.parse(raw)
+      if (path === '/api/start') return send({ id: await start(p) })
+      if (path === '/api/action') {
+        action(p)
+        return send({ ok: true })
+      }
+      if (path === '/api/efforts') return send(await efforts(p))
+      throw Error('未知操作')
+    }
+    requireValue(req.method === 'GET')
+    if (path === '/api/health') return send({ app: 'YCore Eval' })
+    if (path === '/api/events') {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream', Connection: 'keep-alive' })
+      res.write('retry: 1500\ndata: ready\n\n')
+      clients.add(res)
+      res.on('close', () => clients.delete(res))
+      return
+    }
+    if (path === '/favicon.ico') {
+      res.statusCode = 204
+      return res.end()
+    }
+    if (path === '/api/config') return send({ suite, models: await catalog(), version })
+    if (path === '/api/history') return send(history().map((b) => (batch?.id === b.id ? summary(batch) : b)))
+    if (path === '/api/task') {
+      const id = q.get('id')
+      return send(batch?.tasks.find((t) => t.id === id) || detail(id))
+    }
+    if (path === '/api/doc') {
+      const f = q.get('fixture'),
+        task = q.get('task'),
+        id = q.get('id'),
+        kind = q.get('kind')
+      let file
+      if (f) file = fixture(f)
+      else {
+        requireValue(
+          ['before', 'after'].includes(kind) &&
+            history().some(
+              (b) => b.id === id && b.tasks.some((t) => t.id === task && t.files && t.status !== 'RUNNING'),
+            ),
+        )
+        file = join(root, 'runs', id, task, kind + '.docx')
+      }
+      requireValue(existsSync(file), '文档不存在')
+      res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document')
+      res.setHeader(
+        'Content-Disposition',
+        "attachment; filename*=UTF-8''" +
+          encodeURIComponent(
+            f ? suite.fixtures.find((x) => x.id === f).file : task.slice(0, 8) + '-' + kind + '.docx',
+          ),
+      )
+      return createReadStream(file)
+        .on('error', () => res.destroy())
+        .pipe(res)
+    }
+    requireValue(path === '/' || /^\/assets\/[\w.-]+\.(css|js)$/.test(path), '无此页面')
+    const file = join(web, path === '/' ? 'index.html' : path)
+    res.setHeader(
+      'Content-Type',
+      { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript' }[extname(file)] +
+        '; charset=utf-8',
+    )
+    res.end(readFileSync(file))
+  } catch (e) {
+    res.statusCode = 400
+    send({ error: safe(e.message) })
+  }
+})
+export { server }
+server.once('error', async (e) => {
+  if (e.code !== 'EADDRINUSE') throw e
+  const existing = await fetch(origin + '/api/health', {
+    redirect: 'error',
+    signal: AbortSignal.timeout(2000),
+  })
+    .then((r) => r.json())
+    .catch(() => null)
+  if (existing?.app === 'YCore Eval' && !process.argv.includes('--no-open')) {
+    console.log('已启动 YCore Eval  ' + origin)
+    spawn('explorer.exe', [origin], { windowsHide: true, stdio: 'ignore' }).unref()
+  } else {
+    console.error('端口已占用 ' + port)
+    process.exitCode = 1
+  }
+  await models.close()
+  db.close()
+})
+server.listen(port, '127.0.0.1', () => {
+  // Only the process holding the loopback port may mark interrupted runs.
+  for (const b of history())
+    if (['RUNNING', 'PAUSED', 'STOPPING'].includes(b.status)) {
+      b.status = 'ERROR'
+      b.error = '服务意外中断，未自动重放写入'
+      b.ended = Date.now()
+      for (const t of b.tasks) if (t.status === 'RUNNING' || t.status === 'WAIT') t.status = 'CANCELLED'
+      db.prepare('UPDATE batches SET summary=? WHERE id=?').run(JSON.stringify(b), b.id)
+    }
+  console.log('YCore Eval  ' + origin)
+  if (!process.argv.includes('--no-open'))
+    spawn('explorer.exe', [origin], { windowsHide: true, stdio: 'ignore' }).unref()
+})
+setInterval(() => {
+  for (const res of clients) res.write(': heartbeat\n\n')
+}, 15000).unref()
+process.on('SIGINT', async () => {
+  if (batch) {
+    action({ id: batch.id, action: 'stop' })
+    while (batch) await new Promise((r) => setTimeout(r, 200))
+  }
+  await models.close()
+  db.close()
+  process.exit()
+})

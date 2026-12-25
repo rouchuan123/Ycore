@@ -161,3 +161,6 @@ Thumbs.db
 !/docs/architecture.md
 !/docs/images/
 /docs/images/workbench-preview.png
+
+# Synthetic Word Eval fixtures only
+!eval/fixtures/D0*.docx
