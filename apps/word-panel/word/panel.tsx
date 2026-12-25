@@ -168,7 +168,7 @@ function Panel(){
     </header>
     <div className="wp-flow" ref={flow} onScroll={e=>{const t=e.currentTarget;setAway(t.scrollHeight-t.scrollTop-t.clientHeight>60)}}>
       {!chat.messages.length&&<div className="wp-empty">
-        <Sparkles size={40} strokeWidth={1.4}/>
+        <img src={new URL('../../../assets/YCore.svg',import.meta.url).href} width={56} height={56} alt="YCore"/>
         <section><strong>推荐</strong>{suggestions.map(s=><button key={s} onClick={()=>{setDraft(s);input.current?.focus()}}><ArrowUpLeft/>{s}</button>)}</section>
       </div>}
       {chat.messages.map((m,i)=>m.role==='user'?<div className="wp-user" key={i}>{m.content}</div>:<article key={i}>
@@ -202,7 +202,7 @@ function Panel(){
         <button onClick={()=>setMenu('instructions')}>自定义指令<ChevronRight/></button>
         <div className="wp-zoom">缩放<button disabled={p.zoom<=80} onClick={()=>setP({...p,zoom:p.zoom-10})}>−</button>{p.zoom}%<button disabled={p.zoom>=140} onClick={()=>setP({...p,zoom:p.zoom+10})}>＋</button></div>
         <hr/>
-        <small>文档权限 · v0.2.0</small>
+        <small>文档权限 · v0.2.1</small>
         {(Object.keys(accessLabels) as (keyof typeof accessLabels)[]).map(k=><button key={k} disabled={busy} aria-pressed={p.access===k} onClick={()=>setP({...p,access:k})}>{accessLabels[k]}{p.access===k&&<Check/>}</button>)}
         <small>{p.access==='full'?'可直接修改当前文档。不能记录为修订的操作将直接应用。':'每组修改前先显示预览。'}</small>
         <button role="switch" aria-checked={p.track} disabled={busy} onClick={()=>setP({...p,track:!p.track})}>使用 Word 修订<i/></button>

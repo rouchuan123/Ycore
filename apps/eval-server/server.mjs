@@ -246,9 +246,10 @@ const server = createServer(async (req, res) => {
       res.on('close', () => clients.delete(res))
       return
     }
-    if (path === '/favicon.ico') {
-      res.statusCode = 204
-      return res.end()
+    if (path === '/favicon.ico' || path === '/ycore.svg') {
+      const svg = path === '/ycore.svg'
+      res.setHeader('Content-Type', svg ? 'image/svg+xml' : 'image/x-icon')
+      return res.end(readFileSync(svg ? 'assets/YCore.svg' : 'assets/YCore.ico'))
     }
     if (path === '/api/config') return send({ suite, models: await catalog(), version })
     if (path === '/api/history') return send(history().map((b) => (batch?.id === b.id ? summary(batch) : b)))

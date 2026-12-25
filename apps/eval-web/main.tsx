@@ -20,7 +20,6 @@ import {
   RotateCcw,
   Download,
   Save,
-  Layers3,
   Clock3,
   Cpu,
   CheckCircle2,
@@ -500,9 +499,7 @@ function App() {
     <div className={'shell ' + (side ? 'expanded' : '')}>
       <aside className="nav">
         <div className="brand">
-          <span>
-            <Layers3 />
-          </span>
+          <img src="/ycore.svg" width="36" height="36" alt="" />
           YCore <em>Eval</em>
         </div>
         <small>工作空间</small>

@@ -112,18 +112,8 @@ a,
   padding-left: 8px;
   margin-bottom: 47px;
 }
-.brand span {
-  display: grid;
-  place-items: center;
-  border-radius: 10px;
-  background: linear-gradient(135deg, #8d82ff, #635be6);
-  width: 34px;
-  height: 34px;
+.brand img {
   margin-right: 5px;
-}
-.brand svg {
-  width: 22px;
-  height: 22px;
 }
 .brand em {
   font-style: normal;

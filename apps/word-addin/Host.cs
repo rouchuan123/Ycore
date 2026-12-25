@@ -25,10 +25,15 @@ namespace YCore {
             return @"<customUI xmlns='http://schemas.microsoft.com/office/2009/07/customui'>
               <ribbon><tabs><tab idMso='TabHome'>
                 <group id='YCoreHome' label='YCore'>
-                  <button id='YCoreOpen' label='YCore' size='large' imageMso='ReviewNewComment'
+                  <button id='YCoreOpen' label='YCore' size='large' getImage='GetYCoreImage'
                           screentip='打开或收起 YCore' onAction='ShowAssistant'/>
                 </group>
               </tab></tabs></ribbon></customUI>";
+        }
+        public System.Drawing.Bitmap GetYCoreImage(Office.IRibbonControl control) {
+            using(var stream=typeof(HomeRibbon).Assembly.GetManifestResourceStream("YCore.ico"))
+            using(var icon=new System.Drawing.Icon(stream,32,32))
+                return icon.ToBitmap();
         }
         public void ShowAssistant(Office.IRibbonControl control) {
             Trace.Mark("Ribbon click"); try { toggle((Word.Window)control.Context); }
