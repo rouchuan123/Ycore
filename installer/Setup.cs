@@ -11,9 +11,9 @@ using System.Xml.Linq;
 using Microsoft.Win32;
 
 [assembly:AssemblyTitle("YCore for Word")]
-[assembly:AssemblyInformationalVersion("v0.2.1")]
-[assembly:AssemblyFileVersion("0.2.1.0")]
-[assembly:AssemblyVersion("0.2.1.0")]
+[assembly:AssemblyInformationalVersion("v0.3.0")]
+[assembly:AssemblyFileVersion("0.3.0.0")]
+[assembly:AssemblyVersion("0.3.0.0")]
 namespace YCore.Setup {
     static partial class Program {
         const string Addin=@"Software\Microsoft\Office\Word\Addins\YCore.Word";
@@ -45,7 +45,7 @@ namespace YCore.Setup {
             }
             using(var k=Registry.CurrentUser.CreateSubKey(Product)){
                 k.SetValue("DisplayName","YCore for Word");
-                k.SetValue("DisplayVersion","0.2.1");
+                k.SetValue("DisplayVersion","0.3.0");
                 k.SetValue("Publisher","YCore");
                 k.SetValue("DisplayIcon",Path.Combine(Root,"YCore-Remove.exe"));
                 k.SetValue("InstallLocation",Home);
@@ -143,7 +143,7 @@ namespace YCore.Setup {
             WordPath();
             EnsureComponents(Dependencies,InstallComponent);
             RequireWordClosed();
-            Status("部署 YCore v0.2.1");
+            Status("部署 YCore v0.3.0");
             PrivateFolder(home);
             Root=Path.Combine(home,"Addin");
             PrivateFolder(Root);
@@ -248,7 +248,7 @@ namespace YCore.Setup {
                     Exception failure=null;
                     using(var icon=System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath))
                     using(var logo=icon.ToBitmap())
-                    using(var progress=new Form{Icon=icon,Text="YCore for Word v0.2.1",Width=490,Height=128,StartPosition=FormStartPosition.CenterScreen,ControlBox=false}){
+                    using(var progress=new Form{Icon=icon,Text="YCore for Word v0.3.0",Width=490,Height=128,StartPosition=FormStartPosition.CenterScreen,ControlBox=false}){
                         var message=new Label{Text=remove?"正在卸载…":"正在安装，请稍候…",Dock=DockStyle.Top,Height=56,Padding=new Padding(56,0,8,0),TextAlign=System.Drawing.ContentAlignment.MiddleLeft};
                         message.Controls.Add(new PictureBox{Image=logo,Left=12,Top=12,Width=32,Height=32,SizeMode=PictureBoxSizeMode.Zoom});
                         progress.Controls.Add(message);
@@ -263,7 +263,7 @@ namespace YCore.Setup {
                         (cleanupWarning?"\n部分旧程序文件未清理，请稍后检查。":""),"YCore");
                     return 0;
                 }catch(Exception e){
-                    if(!quiet)MessageBox.Show(e.Message,"YCore v0.2.1 · 操作未完成");
+                    if(!quiet)MessageBox.Show(e.Message,"YCore v0.3.0 · 操作未完成");
                     else File.WriteAllText(Path.Combine(Path.GetTempPath(),"YCore-setup-error.log"),e.GetType().Name+" "+e.HResult+" "+e.Message);
                     return e is RestartRequired?3010:3;
                 }

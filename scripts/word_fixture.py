@@ -17,8 +17,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         assert self.server.count<=6
         if getattr(self.server,"formatting",False):
             if not calls:
-                name,args='word_audit_format',{'page':{'width':210,'height':297,'top':30},'body':{'size':13,'line':'exact','linePt':20}}
+                name,args='word_blocks',{'start':1}
             elif len(calls)==1:
+                name,args='word_audit_format',{'groups':[{'role':'body','ids':[1]}],'page':{'width':210,'height':297,'top':30},'body':{'size':13,'line':'exact','linePt':20}}
+            elif len(calls)==2:
                 plan=json.loads(calls[-1]['content'])['plan']
                 name,args='word_apply_format',{'plan':plan}
             else:
@@ -45,7 +47,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self.server.verified=record.get('year')==2015 and record.get('title')=='Deep learning'
                 name=None
         elif getattr(self.server,"audit",False):
-            name,args=(None,{}) if calls else ('word_audit_format',{'body':{'east':'宋体','size':13,'before':12,'after':6,'line':'exact','linePt':20}})
+            if not calls:
+                name,args='word_blocks',{'start':1}
+            elif len(calls)==1:
+                ids=[r['id'] for r in json.loads(calls[0]['content'])['items']]
+                name,args='word_audit_format',{'groups':[{'role':'body','ids':ids}],'body':{'east':'宋体','size':13,'before':12,'after':6,'line':'exact','linePt':20}}
+            else:
+                name,args=None,{}
         elif not calls:
             name,args='word_selection',{}
         elif len(calls)==1:

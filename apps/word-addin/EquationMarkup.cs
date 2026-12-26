@@ -17,6 +17,16 @@ namespace YCore {
             {"sum","∑"},{"int","∫"},{"prod","∏"},{"sqrt","√"},{"frac","frac"},{"dfrac","frac"},{"hat","hat"},
             {"widehat","hat"},{"bar","overline"},{"overline","overline"},{"vec","vec"},{"in","∈"},{"times","×"},
             {"ast","∗"},{"cdot","⋅"},{"ldots","…"},{"cdots","⋯"},{"langle","⟨"},{"rangle","⟩"},{"pm","±"},{"infty","∞"},
+            {"phi","φ"},{"varphi","ϕ"},{"varepsilon","ϵ"},{"tau","τ"},{"eta","η"},{"nu","ν"},{"omega","ω"},
+            {"xi","ξ"},{"zeta","ζ"},{"kappa","κ"},{"psi","ψ"},{"chi","χ"},{"Omega","Ω"},{"Phi","Φ"},
+            {"sim","∼"},{"approx","≈"},{"leq","≤"},{"geq","≥"},{"to","→"},{"partial","∂"},{"nabla","∇"},
+            {"tfrac","frac"},{"mathit","mathit"},{"mathbf","mathbf"},
+            {"Gamma","Γ"},{"Lambda","Λ"},{"Psi","Ψ"},{"Pi","Π"},{"Xi","Ξ"},{"upsilon","υ"},{"vartheta","ϑ"},
+            {"forall","∀"},{"exists","∃"},{"notin","∉"},{"subseteq","⊆"},{"subset","⊂"},{"emptyset","∅"},
+            {"cup","∪"},{"cap","∩"},{"land","∧"},{"lor","∨"},{"neg","¬"},{"equiv","≡"},{"propto","∝"},
+            {"rightarrow","→"},{"Rightarrow","⇒"},{"leftarrow","←"},{"leftrightarrow","↔"},{"mapsto","↦"},
+            {"ne","≠"},{"ll","≪"},{"gg","≫"},{"div","÷"},{"mp","∓"},{"circ","∘"},{"otimes","⊗"},
+            {"tan","tan"},{"lim","lim"},{"det","det"},{"dots","…"},{"max","max"},{"min","min"},{"mathrm","mathrm"},{"operatorname","mathrm"},
             {"le","≤"},{"ge","≥"},{"neq","≠"},{"ln","ln"},{"sin","sin"},{"cos","cos"},{"log","log"},{"exp","exp"}
         };
         readonly List<string> tokens=new List<string>();
@@ -47,18 +57,21 @@ namespace YCore {
             else if(s.StartsWith("$")&&s.EndsWith("$")&&s.Length>2)s=s.Substring(1,s.Length-2);
             else if((s.StartsWith(@"\(")&&s.EndsWith(@"\)"))||(s.StartsWith(@"\[")&&s.EndsWith(@"\]")))s=s.Substring(2,s.Length-4);
             s=Regex.Replace(s,@"\\(?:left|right)(?![A-Za-z])","").Replace(@"\{","⦃").Replace(@"\}","⦄")
-                .Replace(@"\mathbb{R}","ℝ").Replace(@"\mathcal{L}","ℒ").Replace(@"\,"," ").Replace(@"\!"," ");
-            foreach(Match match in Regex.Matches(s,@"\\[A-Za-z]+|hat(?=\()|overline(?=\()|Attention|softmax|ln(?=\()|[0-9]+(?:\.[0-9]+)?|[\uD800-\uDBFF][\uDC00-\uDFFF]|[^\s]")){
+                .Replace(@"\mathbb{R}","ℝ").Replace(@"\mathcal{L}","ℒ").Replace(@"\mathcal{N}","𝒩").Replace(@"\,"," ").Replace(@"\!"," ");
+            if(s.IndexOfAny(new[]{'\uE000','\uE001','\uE002'})>=0)throw new FormatException();
+            s=Regex.Replace(s,@"\\(begin|end)\{(matrix|pmatrix|bmatrix|vmatrix|cases)\}",x=>
+                (x.Groups[1].Value=="begin"?"\uE000":"\uE001")+x.Groups[2].Value).Replace(@"\\","\uE002");
+            foreach(Match match in Regex.Matches(s,@"[\uE000\uE001](?:matrix|pmatrix|bmatrix|vmatrix|cases)|\\[A-Za-z]+|hat(?=\()|overline(?=\()|Attention|softmax|ln(?=\()|[0-9]+(?:\.[0-9]+)?|[\uD800-\uDBFF][\uDC00-\uDFFF]|[^\s]")){
                 string v=match.Value;
                 if(v[0]=='\\'&&!Commands.TryGetValue(v.Substring(1),out v))throw new FormatException();
-                if(v=="$"||v=="&"||v=="#"||v=="%")throw new FormatException();
+                if(v=="$"||v=="#"||v=="%")throw new FormatException();
                 tokens.Add(v);
             }
             if(tokens.Count>1024)throw new FormatException();
         }
         List<XElement> Sequence(bool term=false){
             var nodes=new List<XElement>();
-            while(Peek!=""&&!Brackets.ContainsValue(Peek)){
+            while(Peek!=""&&!Brackets.ContainsValue(Peek)&&Peek!="&"&&Peek!="\uE002"&&Peek[0]!='\uE001'){
                 if(term&&nodes.Count>0&&new[]{"+","-","−","=",";",",","±"}.Contains(Peek))break;
                 bool call=nodes.Count>0&&Peek=="("&&
                     (nodes.Last().Name!=m+"r"||Char.IsLetter(nodes.Last().Value.Last()));
@@ -88,12 +101,36 @@ namespace YCore {
                 else{if(sup!=null)throw new FormatException();sup=Argument();}
             }
         }
+        XElement Matrix(string kind){
+            var rows=new List<XElement>();
+            int width=0;
+            while(true){
+                var cells=new List<XElement>();
+                do{
+                    if(cells.Count>0)Need("&");
+                    cells.Add(E("e",Sequence()));
+                }while(Peek=="&");
+                if(width==0)width=cells.Count;
+                if(width!=cells.Count||width>32||rows.Count>=64)throw new FormatException();
+                rows.Add(E("mr",cells));
+                if(Peek!="\uE002")break;
+                Take();
+            }
+            Need("\uE001"+kind);
+            var matrix=E("m",rows);
+            if(kind=="matrix")return matrix;
+            if(kind=="cases")return Delimited("{","",matrix);
+            if(kind=="vmatrix")return Delimited("|","|",matrix);
+            return kind=="pmatrix"?Delimited("(",")",matrix):Delimited("[","]",matrix);
+        }
         XElement Atom(bool call,bool scripts){
             if(++depth>48)throw new FormatException();
             string token=Take();
             XElement node;
             object sub,sup;
-            if(Brackets.ContainsKey(token)){
+            if(token[0]=='\uE000')node=Matrix(token.Substring(1));
+            else if(token=="&"||token=="\uE002"||token[0]=='\uE001')throw new FormatException();
+            else if(Brackets.ContainsKey(token)){
                 var close=Brackets[token];
                 var content=Sequence();
                 Need(close);
@@ -109,8 +146,23 @@ namespace YCore {
                     content=new List<XElement>{E("m",rows)};
                 }
                 node=Delimited(token=="⦃"?"{":token,close=="⦄"?"}":close,content);
+            }else if(token=="mathrm"||token=="mathbf"||token=="mathit"){
+                Need("{");
+                var name=new System.Text.StringBuilder();
+                while(Peek!="}"){
+                    var part=Take();
+                    if(!part.All(Char.IsLetterOrDigit))throw new FormatException();
+                    name.Append(part);
+                }
+                Need("}");
+                if(name.Length==0)throw new FormatException();
+                node=E("r",E("rPr",Val("sty",token=="mathbf"?"b":token=="mathit"?"i":"p")),E("t",name.ToString()));
             }else if(token=="frac")node=E("f",E("num",Argument()),E("den",Argument()));
-            else if(token=="√")node=E("rad",E("radPr",Val("degHide","1")),E("deg"),E("e",Argument()));
+            else if(token=="√"){
+                object degree=null;
+                if(Peek=="["){Take();degree=Sequence();Need("]");}
+                node=E("rad",E("radPr",Val("degHide",degree==null?"1":"0")),E("deg",degree),E("e",Argument()));
+            }
             else if(token=="hat"||token=="vec")node=E("acc",E("accPr",Val("chr",token=="hat"?"\u0302":"\u20d7")),E("e",Argument()));
             else if(token=="overline")node=E("bar",E("barPr",Val("pos","top")),E("e",Argument()));
             else if(token=="∑"||token=="∫"||token=="∏"){
@@ -155,8 +207,9 @@ namespace YCore {
             string name=node.Name.LocalName;
             if(name=="r"){
                 var script=(string)node.Elements(m+"rPr").Elements(m+"scr").Attributes(m+"val").FirstOrDefault();
-                if(script=="script"&&contents=="L")return "ℒ";
-                if(script=="double-struck"&&contents=="R")return "ℝ";
+                // Word may fold an adjacent operator into the same styled run (e.g. ∼N).
+                if(script=="script")return contents.Replace("N","𝒩").Replace("L","ℒ");
+                if(script=="double-struck")return contents.Replace("R","ℝ");
                 return contents;
             }
             if(name=="d"||name=="acc"||name=="nary"){

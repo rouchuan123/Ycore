@@ -39,17 +39,29 @@ namespace YCore {
             equationTicket=null;
             var items=new List<TextEquation>();
             int skipped=0;
+            var rejected=new List<object>();
             string scope=args.Str("scope");
             bool inline=scope=="inline",all=scope=="all";
             if(args.ContainsKey("targets")){
                 foreach(Map request in (System.Collections.IEnumerable)args["targets"]){
                     var target=Resolve(request.Str("ref"));
                     var expression=request.Str("expression");
+                    var r=target.Range;
+                    string label="位置 "+r.Start;
+                    var suffix=doc.Range(r.End,r.Paragraphs.First.Range.End).Text??"";
+                    var number=EquationLabel.Match(suffix.TrimEnd('\r','\a'));
+                    if(number.Success&&number.Index==0)label=number.Groups["label"].Value;
                     try{
-                        items.Add(MathTarget(target.Range,target.Text,"位置 "+target.Range.Start,expression==""?target.Text:expression));
-                    }catch(FormatException){skipped++;}
+                        if(items.Any(x=>x.Range.Start<r.End&&x.Range.End>r.Start))
+                            throw new InvalidOperationException("目标与同批其他范围重叠");
+                        items.Add(MathTarget(r,target.Text,label,expression==""?target.Text:expression));
+                    }catch(FormatException){
+                        skipped++;rejected.Add(new {index=items.Count+skipped,label,reason="原文范围无效或表达式语法不支持"});
+                    }catch(InvalidOperationException ex){
+                        skipped++;rejected.Add(new {index=items.Count+skipped,label,reason=ex.Message});
+                    }
                 }
-            }else foreach(var row in Scan()){
+            }else foreach(var row in Scan(true)){
                 if(row.text.Length==0||row.kind=="reference"||row.kind=="heading"||
                    Regex.IsMatch(row.text,@"^(?:https?://|www\.|[A-Za-z]:\\)",RegexOptions.IgnoreCase))continue;
                 bool numbered=EquationLabel.IsMatch(row.text);
@@ -87,7 +99,7 @@ namespace YCore {
             pendingEquations=items;
             equationDocument=Key;
             equationTicket=Guid.NewGuid().ToString("N");
-            return new {ticket=equationTicket,skipped,limitReached=items.Count==50,
+            return new {ticket=equationTicket,skipped,rejected,limitReached=!args.ContainsKey("targets")&&items.Count==50,
                 items=items.Select(x=>new {text=x.Original,label=x.Label,expression=x.Expression}).ToArray()};
         }
         object CheckEquationRanges(TextEquation[] selected){

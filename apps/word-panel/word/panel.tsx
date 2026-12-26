@@ -202,7 +202,7 @@ function Panel(){
         <button onClick={()=>setMenu('instructions')}>自定义指令<ChevronRight/></button>
         <div className="wp-zoom">缩放<button disabled={p.zoom<=80} onClick={()=>setP({...p,zoom:p.zoom-10})}>−</button>{p.zoom}%<button disabled={p.zoom>=140} onClick={()=>setP({...p,zoom:p.zoom+10})}>＋</button></div>
         <hr/>
-        <small>文档权限 · v0.2.1</small>
+        <small>文档权限 · v0.3.0</small>
         {(Object.keys(accessLabels) as (keyof typeof accessLabels)[]).map(k=><button key={k} disabled={busy} aria-pressed={p.access===k} onClick={()=>setP({...p,access:k})}>{accessLabels[k]}{p.access===k&&<Check/>}</button>)}
         <small>{p.access==='full'?'可直接修改当前文档。不能记录为修订的操作将直接应用。':'每组修改前先显示预览。'}</small>
         <button role="switch" aria-checked={p.track} disabled={busy} onClick={()=>setP({...p,track:!p.track})}>使用 Word 修订<i/></button>
@@ -216,15 +216,15 @@ function Panel(){
       {menu==='plus'&&<><label><Paperclip/>上传文件<input hidden type="file" accept=".txt,.md,.docx" onChange={e=>attach(e.target.files?.[0])}/></label><button onClick={()=>setMenu('skills')}>技能</button><button onClick={()=>setMenu('instructions')}>自定义指令</button></>}
       {(menu==='context'||menu==='skills')&&(menu==='skills'?info.skills:['选区','当前段落','当前章节','全文','表格','插图','原生公式']).map(s=><button key={s} onClick={()=>insert(s)}>{s}</button>)}
       {menu==='context'&&<>
-        <button disabled={busy} onClick={()=>void browse(0)}>选择章节或题注<ChevronRight/></button>
+        <button disabled={busy} onClick={()=>void browse(0)}>选择章节、题注或段落<ChevronRight/></button>
         {file&&<button onClick={()=>insert(file.name)}>附件 · {file.name}</button>}
         <button onClick={()=>setMenu('skills')}>技能<ChevronRight/></button>
       </>}
       {menu==='mentions'&&<>
         <button onClick={()=>setMenu('context')}><ArrowLeft/>返回</button>
         {!mentions?<small>读取文档结构…</small>:<>
-          {!mentions.items.length&&<small>未识别到标题或题注</small>}
-          {mentions.items.map(m=><button key={m.start} onClick={()=>insert(m.kind+'「'+m.label+'」')}>{m.label}</button>)}
+          {!mentions.items.length&&<small>没有可选段落</small>}
+          {mentions.items.map(m=><button key={m.start} onClick={()=>insert(m.kind+'「'+m.label+'」')}>{m.kind} · {m.label}</button>)}
           {mentions.next>=0&&<button onClick={()=>void browse(mentions.next)}>下一页<ChevronRight/></button>}
         </>}
       </>}

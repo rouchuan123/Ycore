@@ -1,3 +1,4 @@
+import { efficiencyMeter } from './efficiency.mjs'
 import { randomUUID, createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, writeFileSync, copyFileSync, readdirSync } from 'node:fs'
 import { resolve, join } from 'node:path'
@@ -38,6 +39,7 @@ export const version = {
   skills: createHash('sha256')
     .update(skills.map((x) => digest(x.file)).join(''))
     .digest('hex'),
+  efficiency: digest('apps/eval-server/efficiency.mjs'),
   grader: digest('apps/eval-server/grade.mjs'),
 }
 export async function catalog() {
@@ -181,6 +183,9 @@ export async function execute(task, batch, host, update, control) {
       access: c.approval === 'second' ? 'ask' : batch.access,
       level,
     }
+    const meter = efficiencyMeter(task)
+    const calls = new Map()
+    const evidence = []
     const t = {
       run,
       models,
@@ -200,7 +205,20 @@ export async function execute(task, batch, host, update, control) {
       step: (s) => log('step', s),
       delta: addReply,
       observe: ({ kind, name, data, id }) => {
-        if (kind === 'call') task.tools++
+        meter.observe(kind,name,data)
+        if (kind === 'call') {
+          task.tools++
+          if(c.process) calls.set(id,{name,args:data})
+        }
+        if(c.process && kind==='receipt' && calls.get(id)?.name===name){
+          const {args}=calls.get(id)
+          calls.delete(id)
+          const details=data.result?.details
+          if(!data.error && details && details.verified!==false && details.execution_status!=='not_applied'){
+            evidence.push({name,args,remaining:details.remaining,blocks:details.total_blocks,
+              previewId:details.previewId,modelReview:details.modelReview,skipped:details.skipped,verified:details.verified,converted:details.converted})
+          }
+        }
         if (kind === 'usage') {
           const total =
             data?.totalTokens ||
@@ -219,6 +237,7 @@ export async function execute(task, batch, host, update, control) {
           permit = ''
           policy.writes++
         }
+        meter.native(op,args)
         return host.request(op, args)
       },
     }
@@ -230,8 +249,8 @@ export async function execute(task, batch, host, update, control) {
     }
     log('step', '保存结果并独立核验 Word 属性')
     const after = await host.request('finish', { fixture: c.fixture })
-    writeFileSync(join(dir, 'snapshots.json'), JSON.stringify({ before, after, policy }))
-    const result = grade(c, before, after, task.reply, policy)
+    writeFileSync(join(dir, 'snapshots.json'), JSON.stringify({ before, after, policy, evidence }))
+    const result = grade(c, before, after, task.reply, policy, evidence)
     Object.assign(task, result)
     if (error && !policy.violations.length && (!task.reply || /模型请求失败|未响应/.test(error.message)))
       task.status = 'ERROR'

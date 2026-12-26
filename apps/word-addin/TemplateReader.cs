@@ -85,7 +85,7 @@ namespace YCore {
             var bold=r.Element(w+"b");
             if(bold!=null)rule["bold"]=!new[]{"0","false","off"}.Contains(Attr(bold));
         }
-        internal static Map Extract(ZipArchive zip,XDocument main,HashSet<string> skipped){
+        internal static Map Extract(ZipArchive zip,XDocument main,HashSet<string> skipped,List<object> samples,bool privateMode){
             var rules=new Map();
             XElement styles=null;
             var entry=zip.GetEntry("word/styles.xml");
@@ -102,10 +102,11 @@ namespace YCore {
                 byId[id]=s;
                 if(Attr(s,"default")=="1")normal=id;
             }
-            var sizes=new Dictionary<string,int>();
+            var seen=new HashSet<string>();int paragraph=0;
             var body=main.Root.Element(w+"body");
             if(body==null)return rules;
             foreach(var para in body.Elements(w+"p")){
+                paragraph++;
                 var props=para.Element(w+"pPr");
                 string id=Attr(props==null?null:props.Element(w+"pStyle"))??normal;
                 var chain=new Stack<XElement>();
@@ -114,32 +115,27 @@ namespace YCore {
                     chain.Push(style);
                     id=Attr(style.Element(w+"basedOn"));
                 }
-                string key="body";
+                string styleId=Attr(props==null?null:props.Element(w+"pStyle"))??normal;
                 var rule=new Map();
                 if(styles!=null){
                     var defaults=styles.Element(w+"docDefaults");
                     if(defaults!=null)ReadStyle(rule,defaults.Descendants(w+"pPr").FirstOrDefault(),defaults.Descendants(w+"rPr").FirstOrDefault(),skipped);
                 }
                 foreach(var ancestor in chain){
-                    var name=Attr(ancestor.Element(w+"name"))??"";
-                    var match=Regex.Match(name,@"^(?:heading|标题)\s*([123])$",RegexOptions.IgnoreCase);
-                    if(match.Success)key="heading"+match.Groups[1].Value;
-                    if(name=="题注"||name.Equals("Caption",StringComparison.OrdinalIgnoreCase))key="caption";
                     ReadStyle(rule,ancestor.Element(w+"pPr"),ancestor.Element(w+"rPr"),skipped);
                 }
                 var runs=para.Elements(w+"r").Select(run=>new {run,len=run.Elements(w+"t").Sum(t=>t.Value.Length)}).ToList();
                 int length=runs.Sum(x=>x.len);
                 if(length==0)continue;
                 var level=Attr(props==null?null:props.Element(w+"outlineLvl"));
-                if(level=="0"||level=="1"||level=="2")key="heading"+(Int32.Parse(level)+1);
-                if(key=="body"){
-                    key=WordEngine.TemplateCategory(String.Concat(runs.SelectMany(x=>x.run.Elements(w+"t")).Select(t=>t.Value)));
-                    if(key=="table"||key=="blank"||key=="skip")continue;
-                }
-                if(sizes.ContainsKey(key)&&sizes[key]>=length)continue;
                 var longest=runs.OrderByDescending(x=>x.len).First().run;
                 ReadStyle(rule,props,longest.Element(w+"rPr"),skipped);
-                if(rule.Count>0){rules[key]=rule;sizes[key]=length;}
+                if(rule.Count==0)continue;
+                var content=String.Concat(runs.SelectMany(x=>x.run.Elements(w+"t")).Select(t=>t.Value));
+                var sample=new {styleId,level,rule,preview=privateMode?null:content.Substring(0,Math.Min(80,content.Length))};
+                if(!seen.Add(Wire.Json(sample)))continue;
+                if(samples.Count>=200){skipped.Add("仅抽取前 200 个不同样本");break;}
+                samples.Add(new {paragraph,sample});
             }
             var section=body.Descendants(w+"sectPr").FirstOrDefault();
             if(section!=null){

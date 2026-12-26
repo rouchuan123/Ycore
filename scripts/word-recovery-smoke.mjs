@@ -219,8 +219,8 @@ try{
   for(;;){
     const m=await read();
     if(m.operation){
-      assert.equal(m.operation,'audit');
-      socket.write(JSON.stringify({panel,toolId:m.toolId,result:{differences:{body:1}}})+'\n');
+      assert.equal(m.operation,'validateTemplate');
+      socket.write(JSON.stringify({panel,toolId:m.toolId,result:{valid:true}})+'\n');
     }
     if(m.data?.type==='approve'){approved=true;send('decide',{approved:true,id:m.data.approval.id})}
     if(m.data?.type==='end'){assert.ok(!m.data.error);break}
@@ -233,7 +233,7 @@ try{
   send('send',{session:chat,run:randomUUID(),text:'template',title:'temp',preferences:{control:true,auto:false,track:true}},temporary);
   for(;;){
     const m=await read();
-    if(m.operation)socket.write(JSON.stringify({panel,toolId:m.toolId,result:{differences:{body:1}}})+'\n');
+    if(m.operation)socket.write(JSON.stringify({panel,toolId:m.toolId,result:{valid:true}})+'\n');
     if(m.data?.type==='approve')send('stop',{run:m.data.run});
     if(m.data?.type==='end')break;
   }
@@ -254,7 +254,7 @@ try{
   assert.equal(db.prepare('SELECT * FROM private_chats WHERE id=?').get(wire),undefined);
   assert.equal(JSON.parse(db.prepare("SELECT rules FROM templates WHERE name='Fixture'").get().rules).body.size,12);
   db.close();
-  console.log('Template audit, approval and durable SQLite storage OK');
+  console.log('Template validation, approval and durable SQLite storage OK');
 }finally{
   clearTimeout(timer);await close();model.closeAllConnections();model.close();
   await rm(tempHome,{recursive:true,force:true,maxRetries:3});

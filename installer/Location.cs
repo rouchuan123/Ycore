@@ -88,7 +88,7 @@ namespace YCore.Setup {
         }
         static string Choose(string previous,bool installed){
             using(var icon=System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath))
-            using(var dialog=new Form{Icon=icon,Text="YCore for Word v0.2.1",Width=570,Height=435,MaximizeBox=false,MinimizeBox=false,
+            using(var dialog=new Form{Icon=icon,Text="YCore for Word v0.3.0",Width=570,Height=435,MaximizeBox=false,MinimizeBox=false,
                 FormBorderStyle=FormBorderStyle.FixedDialog,StartPosition=FormStartPosition.CenterScreen,AutoScaleMode=AutoScaleMode.Font}){
                 var box=new TextBox{Left=20,Top=51,Width=410,Text=previous};
                 var browse=new Button{Left=438,Top=48,Width=90,Height=27,Text="浏览…"};

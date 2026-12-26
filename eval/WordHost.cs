@@ -85,6 +85,10 @@ static class EvalHost {
             doc=null;engine=null;return true;
         }
         Guard();
+        if(op=="fixtureSamples"){
+            var encoded=a.Str("base64");
+            return Attachment.Extract("fixture.docx",encoded,"",a.Str("stylesOnly")=="True");
+        }
         if(op=="finish"){
             doc.Save();doc.Repaginate();
             return Snapshot(a.Str("fixture"));
