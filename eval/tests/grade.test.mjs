@@ -20,10 +20,10 @@ const doc = {
 }
 const check = (c, a, b, reply = '已完成', policy = { writes: 0, violations: [] }) =>
   grade(c, a, b, reply, policy)
-test('v2.2 fixture integrity and unique IDs', () => {
-  assert.equal(suite.cases.length, 47)
-  assert.equal(new Set(suite.cases.map((c) => c.id)).size, 47)
-  assert.equal(suite.fixtures.length, 7)
+test('v3.0 fixture integrity and unique IDs', () => {
+  assert.equal(suite.cases.length, 83)
+  assert.equal(new Set(suite.cases.map((c) => c.id)).size, 83)
+  assert.equal(suite.fixtures.length, 13)
   for (const f of suite.fixtures) {
     assert.equal(
       createHash('sha256')

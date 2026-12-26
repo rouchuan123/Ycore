@@ -7,8 +7,12 @@ export class WordHost {
   constructor() {
     const child = (this.child = spawn(resolve('tmp/eval/WordHost.exe'), [], {
       windowsHide: true,
-      stdio: ['pipe', 'pipe', 'ignore'],
+      stdio: ['pipe', 'pipe', 'pipe'],
     }))
+    createInterface({ input: child.stderr }).on('line', (line) => {
+      if (/^WORD_PID=\d+$/.test(line)) this.wordPid = Number(line.slice(9))
+      else console.error(line.slice(0, 500))
+    })
     const disconnected = () => {
       this.closed = true
       this.pending?.reject(Error('专用 Word 宿主已退出'))
@@ -53,5 +57,9 @@ export class WordHost {
   close() {
     this.closed = true
     this.child.stdin.end()
+    if (this.child.exitCode === null)
+      setTimeout(() => {
+        if (this.child.exitCode === null) this.child.kill()
+      }, 15000).unref()
   }
 }

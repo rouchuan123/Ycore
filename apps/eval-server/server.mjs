@@ -4,12 +4,32 @@ import { randomUUID, createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, existsSync, createReadStream, writeFileSync } from 'node:fs'
 import { join, resolve, extname } from 'node:path'
 import { spawn, execFileSync } from 'node:child_process'
-import { catalog, efforts, execute, models, suite, fixture, root, safe, version } from './runner.mjs'
-import { WordHost } from './word.mjs'
+import { catalog, efforts, models, suite, fixture, root, safe, version } from './runner.mjs'
+import { isolate } from './isolate.mjs'
+import { interrupt, resumeBatch, pending, retryTasks } from './recovery.mjs'
+import { appendFileSync } from 'node:fs'
 
 const port = Number(process.env.YCORE_EVAL_PORT || 5174)
 const origin = 'http://127.0.0.1:' + port
 mkdirSync(root, { recursive: true })
+function journal(kind, data = {}) {
+  try {
+    appendFileSync(
+      join(root, 'service.jsonl'),
+      JSON.stringify({
+        time: new Date().toISOString(),
+        kind,
+        ...data,
+        ...(data.error ? { error: safe(data.error) } : {}),
+        ...(data.stderr ? { stderr: safe(data.stderr) } : {}),
+      }) + '\n',
+    )
+  } catch (e) {
+    console.error('无法保存运行日志', e.code)
+  }
+}
+process.on('uncaughtExceptionMonitor', (e) => journal('fatal', { error: e.stack || e.message }))
+process.on('exit', (code) => journal('exit', { code }))
 const db = new DatabaseSync(join(root, 'eval.db'))
 db.exec(
   'PRAGMA journal_mode=WAL;CREATE TABLE IF NOT EXISTS batches(id TEXT PRIMARY KEY, started INTEGER, summary TEXT);CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY,detail TEXT)',
@@ -21,7 +41,7 @@ const history = () =>
     .map((x) => JSON.parse(x.summary))
 const detail = (id) => JSON.parse(db.prepare('SELECT detail FROM tasks WHERE id=?').get(id)?.detail || 'null')
 const clients = new Set()
-let batch, control, host, resume, updateTimer
+let batch, control, resume, updateTimer
 function notify() {
   if (!updateTimer)
     updateTimer = setTimeout(() => {
@@ -30,6 +50,7 @@ function notify() {
     }, 200)
 }
 function brief(t) {
+  if (!Array.isArray(t.trace)) return t
   const { reply, trace, checks, ...other } = t
   const attrs = checks?.filter((x) => x.group === '目标') || []
   return {
@@ -50,11 +71,7 @@ function save(b, task) {
   db.exec('BEGIN')
   try {
     if (task) db.prepare('INSERT OR REPLACE INTO tasks VALUES (?,?)').run(task.id, JSON.stringify(task))
-    db.prepare('INSERT OR REPLACE INTO batches VALUES (?,?,?)').run(
-      b.id,
-      b.started,
-      JSON.stringify(summary(b)),
-    )
+    db.prepare('INSERT OR REPLACE INTO batches VALUES (?,?,?)').run(b.id, b.started, JSON.stringify(summary(b)))
     db.exec('COMMIT')
   } catch (e) {
     db.exec('ROLLBACK')
@@ -65,7 +82,7 @@ function save(b, task) {
 function requireValue(ok, message = '请求参数无效') {
   if (!ok) throw Error(message)
 }
-async function start(p) {
+async function start(p, selectedTasks) {
   requireValue(!batch, '已有评测正在运行')
   requireValue(Array.isArray(p.models) && p.models.length > 0 && p.models.length <= 12, '请选择模型')
   requireValue(
@@ -91,21 +108,34 @@ async function start(p) {
     requireValue(!configs.some((x) => JSON.stringify(x) === JSON.stringify(config)), '请移除重复模型配置')
     configs.push(config)
   }
-  const tasks = []
-  for (let i = 1; i <= p.repeat; i++)
-    for (const c of selected)
-      for (const config of configs)
-        tasks.push({
-          id: randomUUID(),
-          caseId: c.id,
-          config,
-          repeat: i,
-          status: 'WAIT',
-          tools: 0,
-          tokens: null,
-          reply: '',
-          trace: [],
-        })
+  const tasks = selectedTasks
+    ? selectedTasks.map((t) => ({
+        id: randomUUID(),
+        caseId: t.caseId,
+        config: t.config,
+        repeat: t.repeat,
+        status: 'WAIT',
+        tools: 0,
+        tokens: null,
+        reply: '',
+        trace: [],
+      }))
+    : []
+  if (!selectedTasks)
+    for (let i = 1; i <= p.repeat; i++)
+      for (const c of selected)
+        for (const config of configs)
+          tasks.push({
+            id: randomUUID(),
+            caseId: c.id,
+            config,
+            repeat: i,
+            status: 'WAIT',
+            tools: 0,
+            tokens: null,
+            reply: '',
+            trace: [],
+          })
   requireValue(!batch, '已有评测正在运行')
   const git = (args) => {
     try {
@@ -141,40 +171,88 @@ async function start(p) {
       runner: createHash('sha256').update(readFileSync('apps/eval-server/runner.mjs')).digest('hex'),
     },
   }
+  return launch(b)
+}
+function launch(b) {
+  requireValue(!batch, '已有评测正在运行')
   save(b)
   batch = b
-  void work(b).catch((e) => console.error(safe(e.message)))
+  journal('batch-start', { batch: b.id, remaining: b.tasks.filter(pending).length })
+  void work(b).catch((e) => journal('queue-error', { error: e.stack }))
   return b.id
+}
+async function recover(p) {
+  requireValue(!batch, '已有评测正在运行')
+  const source = history().find((b) => b.id === p.id)
+  requireValue(source, '评测记录不存在')
+  if (p.action === 'retry') {
+    const tasks = retryTasks(source, p.filter, p.model)
+    const ids = [...new Set(tasks.map((x) => x.caseId))]
+    const models = source.models.filter((m) => tasks.some((t) => JSON.stringify(t.config) === JSON.stringify(m)))
+    return start({ ...source, name: source.name + ' · 专项复测', ids, models }, tasks)
+  }
+  const b = resumeBatch(source, suite, version)
+  for (const t of b.tasks.filter(pending)) fixture(b.cases.find((c) => c.id === t.caseId).fixture)
+  for (const m of b.models) await efforts(m)
+  requireValue(history().find((x) => x.id === source.id)?.status === 'INTERRUPTED', '此批次已恢复')
+  return launch(b)
 }
 async function work(b) {
   try {
     for (const t of b.tasks) {
+      if (t.status !== 'WAIT') continue
       if (b.status === 'PAUSED') await new Promise((r) => (resume = r))
       if (b.status === 'STOPPING') break
-      if (t.status !== 'WAIT') continue
-      if (!host || host.closed) host = new WordHost()
       t.status = 'RUNNING'
       t.started = Date.now()
       control = {}
       save(b, t)
-      await execute(t, b, host, notify, control)
+      let checkpoint = 0
+      try {
+        await isolate(
+          t,
+          b,
+          control,
+          (events) => {
+            if (events || Date.now() - checkpoint >= 4000) {
+              checkpoint = Date.now()
+              try {
+                save(b, t)
+              } catch (e) {
+                journal('checkpoint-error', { error: e.message })
+              }
+            } else notify()
+          },
+          journal,
+        )
+      } catch (e) {
+        t.status = 'ERROR'
+        t.error = safe(e.message)
+        t.duration = Date.now() - t.started
+      }
       control = null
       save(b, t)
-      if (t.files) writeFileSync(join(root, 'runs', b.id, t.id, 'result.json'), JSON.stringify(t, null, 2))
+      journal('task-end', { batch: b.id, case: t.caseId, status: t.status, duration: t.duration, error: t.error })
+      if (t.files)
+        try {
+          writeFileSync(join(root, 'runs', b.id, t.id, 'result.json'), JSON.stringify(t, null, 2))
+        } catch (e) {
+          journal('result-export-error', { case: t.caseId, error: e.message })
+        }
     }
     b.status = b.status === 'STOPPING' ? 'CANCELLED' : 'DONE'
   } catch (e) {
-    b.status = 'ERROR'
+    interrupt(b)
     b.error = safe(e.message)
+    journal('interrupted', { batch: b.id, error: b.error })
   } finally {
-    host?.close()
-    host = null
-    resume = null
     control = null
-    for (const t of b.tasks) if (['WAIT', 'RUNNING'].includes(t.status)) t.status = 'CANCELLED'
+    resume = null
+    if (b.status === 'CANCELLED') for (const t of b.tasks) if (pending(t)) t.status = 'CANCELLED'
     b.ended = Date.now()
     batch = null
     save(b)
+    journal('batch-end', { batch: b.id, status: b.status })
   }
 }
 function action(p) {
@@ -188,11 +266,7 @@ function action(p) {
     batch.status = 'STOPPING'
     control?.stop?.('CANCELLED')
     resume?.()
-  } else if (
-    p.action === 'skip' &&
-    control &&
-    batch.tasks.some((t) => t.id === p.task && t.status === 'RUNNING')
-  )
+  } else if (p.action === 'skip' && control && batch.tasks.some((t) => t.id === p.task && t.status === 'RUNNING'))
     control.stop('SKIPPED')
   else throw Error('任务状态已改变')
   save(batch)
@@ -229,8 +303,15 @@ const server = createServer(async (req, res) => {
         requireValue(raw.length < 64000)
       }
       const p = JSON.parse(raw)
+      if (path === '/api/shutdown') {
+        requireValue(!batch, '请先结束评测')
+        send({ ok: true })
+        void shutdown()
+        return
+      }
       if (path === '/api/start') return send({ id: await start(p) })
       if (path === '/api/action') {
+        if (['continue', 'retry'].includes(p.action)) return send({ id: await recover(p) })
         action(p)
         return send({ ok: true })
       }
@@ -255,7 +336,12 @@ const server = createServer(async (req, res) => {
     if (path === '/api/history') return send(history().map((b) => (batch?.id === b.id ? summary(batch) : b)))
     if (path === '/api/task') {
       const id = q.get('id')
-      return send(batch?.tasks.find((t) => t.id === id) || detail(id))
+      const live = batch?.tasks.find((t) => t.id === id && t.trace)
+      const t = live || detail(id)
+      const item = history()
+        .flatMap((b) => b.tasks)
+        .find((x) => x.id === id)
+      return send(t && item?.status === 'INTERRUPTED' ? { ...t, status: 'INTERRUPTED' } : t)
     }
     if (path === '/api/doc') {
       const f = q.get('fixture'),
@@ -290,8 +376,7 @@ const server = createServer(async (req, res) => {
     const file = join(web, path === '/' ? 'index.html' : path)
     res.setHeader(
       'Content-Type',
-      { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript' }[extname(file)] +
-        '; charset=utf-8',
+      { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript' }[extname(file)] + '; charset=utf-8',
     )
     res.end(readFileSync(file))
   } catch (e) {
@@ -322,12 +407,12 @@ server.listen(port, '127.0.0.1', () => {
   // Only the process holding the loopback port may mark interrupted runs.
   for (const b of history())
     if (['RUNNING', 'PAUSED', 'STOPPING'].includes(b.status)) {
-      b.status = 'ERROR'
-      b.error = '服务意外中断，未自动重放写入'
-      b.ended = Date.now()
-      for (const t of b.tasks) if (t.status === 'RUNNING' || t.status === 'WAIT') t.status = 'CANCELLED'
+      const last = b.tasks.find((t) => t.status === 'RUNNING')
+      journal('unclean-shutdown', { batch: b.id, case: last?.caseId, last: last?.last })
+      interrupt(b)
       db.prepare('UPDATE batches SET summary=? WHERE id=?').run(JSON.stringify(b), b.id)
     }
+  journal('service-start', { pid: process.pid, port })
   console.log('YCore Eval  ' + origin)
   if (!process.argv.includes('--no-open'))
     spawn('explorer.exe', [origin], { windowsHide: true, stdio: 'ignore' }).unref()
@@ -335,7 +420,11 @@ server.listen(port, '127.0.0.1', () => {
 setInterval(() => {
   for (const res of clients) res.write(': heartbeat\n\n')
 }, 15000).unref()
-process.on('SIGINT', async () => {
+process.on('SIGINT', shutdown)
+process.on('SIGTERM', shutdown)
+async function shutdown() {
+  server.close()
+  journal('shutdown-request')
   if (batch) {
     action({ id: batch.id, action: 'stop' })
     while (batch) await new Promise((r) => setTimeout(r, 200))
@@ -343,4 +432,4 @@ process.on('SIGINT', async () => {
   await models.close()
   db.close()
   process.exit()
-})
+}

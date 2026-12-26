@@ -10,7 +10,8 @@
     "test": "npm run test --workspace @ycore/agent-server",
     "package": "pwsh.exe -NoProfile -ExecutionPolicy Bypass -File scripts/package-word.ps1",
     "eval:build": "npm run build --workspace @ycore/agent-server && pwsh.exe -NoProfile -ExecutionPolicy Bypass -File eval/build.ps1 && tsc -p apps/eval-web && vite build apps/eval-web",
-    "eval": "npm run eval:build && node apps/eval-server/server.mjs",
+    "eval": "npm run eval:build && node apps/eval-server/launch.mjs",
+    "eval:stop": "node apps/eval-server/launch.mjs --stop",
     "eval:test": "node --test eval/tests/*.test.mjs",
     "eval:word": "npm run eval:build && node eval/tests/word.mjs"
   },
