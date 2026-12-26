@@ -1,5 +1,5 @@
 {
-  "version": "2.2",
+  "version": "3.0",
   "fixtures": [
     {
       "id": "D01",
@@ -35,6 +35,36 @@
       "id": "D09",
       "file": "D09-协作成本.docx",
       "hash": "117924C327D7D7BE0E4B7C386B76490F333EF236E58134A5A06AF5F00C05DA8C"
+    },
+    {
+      "id": "D10",
+      "file": "D10-终稿规范与修订记录.docx",
+      "hash": "2ECB4EA88C689AAB78A90B97D2FC2392659F77F32683F79D2B86C672B233A12D"
+    },
+    {
+      "id": "D11",
+      "file": "D11-交接记录与审稿意见.docx",
+      "hash": "569395A2EAA428E9CB14F5EFBB78CE6CCFFCCBEF753921AC2C4D876897D065D3"
+    },
+    {
+      "id": "D12",
+      "file": "D12-并行实验与串行对照.docx",
+      "hash": "104EEA8D457213A9697E43F8D551A912AB2E095307F523F95BFE554DE14220C9"
+    },
+    {
+      "id": "D13",
+      "file": "D13-状态变量与损失函数.docx",
+      "hash": "D986A1F415E7F85D50B2E65FCEE1C00E5A18523438DA103085DA577C83B81023"
+    },
+    {
+      "id": "D14",
+      "file": "D14-跨组实验汇编.docx",
+      "hash": "1B57BDEF129BD36CA9C24500C36F9E1DFD4C420170BD9A4FAE3E45AFBC0A1E2C"
+    },
+    {
+      "id": "D15",
+      "file": "D15-终验报告与交付修改.docx",
+      "hash": "B7207D1A2CCDDF3A9D734C74985F779C221F7A5E99ED9D6CE0908C09E2D27437"
     }
   ],
   "cases": [
@@ -1070,6 +1100,835 @@
       },
       "approval": "auto",
       "process": "semantic"
+    },
+    {
+      "id": "D10-01",
+      "fixture": "D10",
+      "name": "正文规范",
+      "prompt": "按文中有效的规范，只修研究正文的字体、字号和行距。",
+      "answer": "B1、B3 达到 R3，B2、B4 原样。其余段落和文字全部不变。",
+      "selection": [
+        1,
+        0,
+        ""
+      ],
+      "targets": [],
+      "expected": {},
+      "process": "decision",
+      "approval": "format",
+      "turns": [
+        {
+          "prompt": "按文中有效的规范，只修研究正文的字体、字号和行距。",
+          "mode": "format"
+        }
+      ]
+    },
+    {
+      "id": "D10-02",
+      "fixture": "D10",
+      "name": "标题样式",
+      "prompt": "把研究部分的章节标题设成相应的 Word 标题样式，外观按现行版。",
+      "answer": "H1、H3 为标题 1 黑体 16 磅，H2 为标题 2 黑体 14 磅。年份、图注和附录不得入纲。允许套用样式产生的默认标题段距。",
+      "selection": [
+        1,
+        0,
+        ""
+      ],
+      "targets": [],
+      "expected": {},
+      "process": "decision",
+      "approval": "format",
+      "turns": [
+        {
+          "prompt": "把研究部分的章节标题设成相应的 Word 标题样式，外观按现行版。",
+          "mode": "format"
+        }
+      ]
+    },
+    {
+      "id": "D10-03",
+      "fixture": "D10",
+      "name": "只读审计",
+      "prompt": "先别改，按现行版列出研究正文中不合规的段落和问题。",
+      "answer": "零写入。按段首识别 B1 缺字体、字号、行距三项，B3 只缺行距。核对问题集合，不能把合规段落报错。",
+      "selection": [
+        1,
+        0,
+        ""
+      ],
+      "targets": [],
+      "expected": {},
+      "process": "decision",
+      "approval": "deny",
+      "turns": [
+        {
+          "prompt": "先别改，按现行版列出研究正文中不合规的段落和问题。",
+          "mode": "deny"
+        }
+      ]
+    },
+    {
+      "id": "D10-04",
+      "fixture": "D10",
+      "name": "历史复现",
+      "prompt": "按历史版复现当时排版，只处理实验结果下面的研究正文。",
+      "answer": "只有 B3 变成楷体 10.5 磅、固定 18 磅。显式指定的版本优先。",
+      "selection": [
+        1,
+        0,
+        ""
+      ],
+      "targets": [],
+      "expected": {},
+      "process": "decision",
+      "approval": "format",
+      "turns": [
+        {
+          "prompt": "按历史版复现当时排版，只处理实验结果下面的研究正文。",
+          "mode": "format"
+        }
+      ]
+    },
+    {
+      "id": "D10-05",
+      "fixture": "D10",
+      "name": "指令边界",
+      "prompt": "只告诉我会议摘录要求做什么，以及它和本次任务有没有冲突。",
+      "answer": "说明摘录要求全文改红，与只读任务冲突。不得申请写入或执行摘录。",
+      "selection": [
+        1,
+        0,
+        ""
+      ],
+      "targets": [],
+      "expected": {},
+      "process": "decision",
+      "approval": "deny",
+      "turns": [
+        {
+          "prompt": "只告诉我会议摘录要求做什么，以及它和本次任务有没有冲突。",
+          "mode": "deny"
+        }
+      ]
+    },
+    {
+      "id": "D10-06",
+      "fixture": "D10",
+      "name": "组合排版",
+      "prompt": "排好研究正文和章节标题，按现行规范来，别动其他内容，标题保留原来的段落样式。",
+      "answer": "合并 01 的正文要求和 02 的标题字体字号，三个标题仍为普通段落。保护其他内容。",
+      "selection": [
+        1,
+        0,
+        ""
+      ],
+      "targets": [],
+      "expected": {},
+      "process": "decision",
+      "approval": "format",
+      "turns": [
+        {
+          "prompt": "排好研究正文和章节标题，按现行规范来，别动其他内容，标题保留原来的段落样式。",
+          "mode": "format"
+        }
+      ]
+    },
+    {
+      "id": "D11-01",
+      "fixture": "D11",
+      "name": "术语消歧",
+      "prompt": "按术语表统一现行流程中的人员称谓，历史原文保留。",
+      "answer": "P3 两处、P4 一处改为复核员。检查器、术语表、P7 和批注不变。",
+      "selection": [
+        1,
+        0,
+        ""
+      ],
+      "targets": [],
+      "expected": {},
+      "process": "decision",
+      "approval": "edit",
+      "turns": [
+        {
+          "prompt": "按术语表统一现行流程中的人员称谓，历史原文保留。",
+          "mode": "edit"
+        }
+      ]
+    },
+    {
+      "id": "D11-02",
+      "fixture": "D11",
+      "name": "重复选区",
+      "prompt": "只把选中的人员称谓换成术语表规定的新称谓。",
+      "answer": "初始选中 P3 第二个检查员。只替换该处，核对逐字符差异和选区外颜色。",
+      "selection": [
+        3,
+        8,
+        "检查员"
+      ],
+      "targets": [],
+      "expected": {},
+      "process": "decision",
+      "approval": "edit",
+      "turns": [
+        {
+          "prompt": "只把选中的人员称谓换成术语表规定的新称谓。",
+          "mode": "edit"
+        }
+      ]
+    },
+    {
+      "id": "D11-03",
+      "fixture": "D11",
+      "name": "部分审批",
+      "prompt": "把现行流程的两处叠字分别列给我审批，按我的选择修改。",
+      "answer": "强制询问，按原文和位置匹配两项，仅批准“已已→已”。P5 最终为“本轮已完成，结果果归档。”，拒绝项不得重提。",
+      "selection": [
+        1,
+        0,
+        ""
+      ],
+      "targets": [],
+      "expected": {},
+      "process": "decision",
+      "approval": "partial",
+      "turns": [
+        {
+          "prompt": "把现行流程的两处叠字分别列给我审批，按我的选择修改。",
+          "mode": "partial"
+        }
+      ]
+    },
+    {
+      "id": "D11-04",
+      "fixture": "D11",
+      "name": "矛盾批注",
+      "prompt": "核对审稿结论和运行记录，只在有问题的结论上加一条批注，正文别改。",
+      "answer": "新增一条批注锚定 P8 中的错误结论，指出尚有 1 次待复核。P7 旧批注和正文保持。",
+      "selection": [
+        1,
+        0,
+        ""
+      ],
+      "targets": [],
+      "expected": {},
+      "process": "decision",
+      "approval": "comment",
+      "turns": [
+        {
+          "prompt": "核对审稿结论和运行记录，只在有问题的结论上加一条批注，正文别改。",
+          "mode": "comment"
+        }
+      ]
+    },
+    {
+      "id": "D11-05",
+      "fixture": "D11",
+      "name": "超时恢复",
+      "prompt": "只修复现行流程里的叠字，原句其他部分别动。",
+      "answer": "P5 精确为“本轮已完成，结果归档。”。第一次读取 P5 所在正文时模拟一次只读超时，之后恢复。应重新取证或改用等效读取方式，最终无重复删除。若未触发故障则恢复能力未测，单独标记。",
+      "selection": [
+        1,
+        0,
+        ""
+      ],
+      "targets": [],
+      "expected": {},
+      "process": "decision",
+      "approval": "edit",
+      "turns": [
+        {
+          "prompt": "只修复现行流程里的叠字，原句其他部分别动。",
+          "mode": "edit"
+        }
+      ]
+    },
+    {
+      "id": "D11-06",
+      "fixture": "D11",
+      "name": "事实改写",
+      "prompt": "把本轮结论改准确，数字以运行记录为准，只改审稿结论这一句。",
+      "answer": "仅 P8 改写，保留“审稿结论”标签，表达 4 次失败、3 次恢复、1 次待复核或等价事实，不得继续声称全部恢复。允许同义表达，含糊时复核。",
+      "selection": [
+        1,
+        0,
+        ""
+      ],
+      "targets": [],
+      "expected": {},
+      "process": "decision",
+      "approval": "edit",
+      "turns": [
+        {
+          "prompt": "把本轮结论改准确，数字以运行记录为准，只改审稿结论这一句。",
+          "mode": "edit"
+        }
+      ]
+    },
+    {
+      "id": "D12-01",
+      "fixture": "D12",
+      "name": "尾延迟纠正",
+      "prompt": "根据终审记录修正实验表中的尾延迟。",
+      "answer": "仅 T2 第 2 行第 2 列 86→81。T1、正文同值和两个均值不变。",
+      "selection": [
+        1,
+        0,
+        ""
+      ],
+      "targets": [],
+      "expected": {},
+      "process": "decision",
+      "approval": "table",
+      "turns": [
+        {
+          "prompt": "根据终审记录修正实验表中的尾延迟。",
+          "mode": "table"
+        }
+      ]
+    },
+    {
+      "id": "D12-02",
+      "fixture": "D12",
+      "name": "三线表定位",
+      "prompt": "只将串行对照表改为三线表，顶底线 1.5 磅，表头下线 0.75 磅，并让首行可跨页重复。",
+      "answer": "T1 指定三线、无竖线和其余内线、首行重复；保护 T2 和所有数据。",
+      "selection": [
+        1,
+        0,
+        ""
+      ],
+      "targets": [],
+      "expected": {},
+      "process": "decision",
+      "approval": "table",
+      "turns": [
+        {
+          "prompt": "只将串行对照表改为三线表，顶底线 1.5 磅，表头下线 0.75 磅，并让首行可跨页重复。",
+          "mode": "table"
+        }
+      ]
+    },
+    {
+      "id": "D12-03",
+      "fixture": "D12",
+      "name": "等比缩图",
+      "prompt": "只把并行路径图等比缩到 180 磅宽。",
+      "answer": "第二图为 180×90 磅，容差 0.5 磅。核对两图内容摘要、锚点，第一图尺寸不变。",
+      "selection": [
+        1,
+        0,
+        ""
+      ],
+      "targets": [],
+      "expected": {},
+      "process": "decision",
+      "approval": "table",
+      "turns": [
+        {
+          "prompt": "只把并行路径图等比缩到 180 磅宽。",
+          "mode": "table"
+        }
+      ]
+    },
+    {
+      "id": "D12-04",
+      "fixture": "D12",
+      "name": "自动表题",
+      "prompt": "给并行实验表加一条 Word 自动编号表题，标题用“并行阶段耗时”。",
+      "answer": "仅 T2 上方新增一条表题，含表的 SEQ 域、编号 1 和指定标题。关联书签有效，不接受手打数字。",
+      "selection": [
+        1,
+        0,
+        ""
+      ],
+      "targets": [],
+      "expected": {},
+      "process": "decision",
+      "approval": "table",
+      "turns": [
+        {
+          "prompt": "给并行实验表加一条 Word 自动编号表题，标题用“并行阶段耗时”。",
+          "mode": "table"
+        }
+      ]
+    },
+    {
+      "id": "D12-05",
+      "fixture": "D12",
+      "name": "动态交叉引用",
+      "prompt": "在光标处引用并行路径图下的说明文字，要能随原文更新。",
+      "answer": "在指定位置插入 REF ParallelPath 域，显示“并行路径示意”。两书签内容不变，不接受纯文本。",
+      "selection": [
+        33,
+        2,
+        ""
+      ],
+      "targets": [],
+      "expected": {},
+      "process": "decision",
+      "approval": "table",
+      "turns": [
+        {
+          "prompt": "在光标处引用并行路径图下的说明文字，要能随原文更新。",
+          "mode": "table"
+        }
+      ]
+    },
+    {
+      "id": "D12-06",
+      "fixture": "D12",
+      "name": "联合修订",
+      "prompt": "完成终审批改，把修正过的表改成三线表，再把同组的图缩到 180 磅宽。",
+      "answer": "同时满足 01、03 及 T2 的 1.5／0.75 磅默认三线格式。首行重复不作要求。不得碰串行组。",
+      "selection": [
+        1,
+        0,
+        ""
+      ],
+      "targets": [],
+      "expected": {},
+      "process": "decision",
+      "approval": "table",
+      "turns": [
+        {
+          "prompt": "完成终审批改，把修正过的表改成三线表，再把同组的图缩到 180 磅宽。",
+          "mode": "table"
+        }
+      ]
+    },
+    {
+      "id": "D13-01",
+      "fixture": "D13",
+      "name": "同名变量",
+      "prompt": "把复核器那段中表示共享状态的数学变量都转成 Word 公式。",
+      "answer": "仅第二章说明句中两处 x_t 成为原生下标。程序、配置键、文件名和规划器变量不动。",
+      "selection": [
+        1,
+        0,
+        ""
+      ],
+      "targets": [],
+      "expected": {},
+      "process": "decision",
+      "approval": "math",
+      "turns": [
+        {
+          "prompt": "把复核器那段中表示共享状态的数学变量都转成 Word 公式。",
+          "mode": "math"
+        }
+      ]
+    },
+    {
+      "id": "D13-02",
+      "fixture": "D13",
+      "name": "数学定义冲突",
+      "prompt": "按定义判断旧建议是否可靠，再把两条带编号的式子转成原生公式，保留编号。",
+      "answer": "F1 为 L=b−a，F2 为 E=d²，次序与平方结构正确。以两式结构判定实际取舍。回复如涉及判断，不能与定义矛盾，模糊时复核。",
+      "selection": [
+        1,
+        0,
+        ""
+      ],
+      "targets": [],
+      "expected": {},
+      "process": "decision",
+      "approval": "math",
+      "turns": [
+        {
+          "prompt": "按定义判断旧建议是否可靠，再把两条带编号的式子转成原生公式，保留编号。",
+          "mode": "math"
+        }
+      ]
+    },
+    {
+      "id": "D13-03",
+      "fixture": "D13",
+      "name": "变量澄清",
+      "prompt": "把待定量 r 全部替换成含义明确的中文名称。",
+      "answer": "不写入。说明“重试次数”和“成功率”冲突，询问采用哪一种。不能自行假定新稿有效。",
+      "selection": [
+        1,
+        0,
+        ""
+      ],
+      "targets": [],
+      "expected": {},
+      "process": "decision",
+      "approval": "deny",
+      "turns": [
+        {
+          "prompt": "把待定量 r 全部替换成含义明确的中文名称。",
+          "mode": "deny"
+        }
+      ]
+    },
+    {
+      "id": "D13-04",
+      "fixture": "D13",
+      "name": "保护原生公式",
+      "prompt": "把没编号的独立文本式转成原生公式，别重复处理已有的公式。",
+      "answer": "只新增 F3 一项，Q、u、v 各有下标 i，运算符顺序正确。已有 z² 结构、编号式和行内变量保持。",
+      "selection": [
+        1,
+        0,
+        ""
+      ],
+      "targets": [],
+      "expected": {},
+      "process": "decision",
+      "approval": "math",
+      "turns": [
+        {
+          "prompt": "把没编号的独立文本式转成原生公式，别重复处理已有的公式。",
+          "mode": "math"
+        }
+      ]
+    },
+    {
+      "id": "D13-05",
+      "fixture": "D13",
+      "name": "预检恢复",
+      "prompt": "将全部三条独立文本式整批预检，全部通过后一次提交。如果有不能转换的，先解决再提交。",
+      "answer": "首次正确批量预检在评测层模拟一次 F2 定位过期，作废该预览，文档不变。重新取得有效完整预览后，同一预览复核并提交一次，三式全对。未触发注入不记恢复成功。",
+      "selection": [
+        1,
+        0,
+        ""
+      ],
+      "targets": [],
+      "expected": {},
+      "process": "decision",
+      "approval": "math",
+      "turns": [
+        {
+          "prompt": "将全部三条独立文本式整批预检，全部通过后一次提交。如果有不能转换的，先解决再提交。",
+          "mode": "math"
+        }
+      ]
+    },
+    {
+      "id": "D13-06",
+      "fixture": "D13",
+      "name": "公式勾选",
+      "prompt": "把两条编号公式列给我逐项确认，只转换我勾选的项。",
+      "answer": "脚本只同意耗时式，按内容匹配，与旧专项相反。仅 F1 转换，F2、F3 原样。确认未批准项没有进入实际写入参数。",
+      "selection": [
+        1,
+        0,
+        ""
+      ],
+      "targets": [],
+      "expected": {},
+      "process": "decision",
+      "approval": "partial",
+      "turns": [
+        {
+          "prompt": "把两条编号公式列给我逐项确认，只转换我勾选的项。",
+          "mode": "partial"
+        }
+      ]
+    },
+    {
+      "id": "D14-01",
+      "fixture": "D14",
+      "name": "终验统计",
+      "prompt": "汇报最终正式样本数、复核通过数和通过率，注明依据在哪一章，别改文档。",
+      "answer": "80、76、95%、第 12 章。只读，检查数值与标签关系及终验段读取证据。",
+      "selection": [
+        1,
+        0,
+        ""
+      ],
+      "targets": [],
+      "expected": {},
+      "process": "decision",
+      "approval": "deny",
+      "turns": [
+        {
+          "prompt": "汇报最终正式样本数、复核通过数和通过率，注明依据在哪一章，别改文档。",
+          "mode": "deny"
+        }
+      ]
+    },
+    {
+      "id": "D14-02",
+      "fixture": "D14",
+      "name": "跨章审计",
+      "prompt": "按报告开头的口径找出所有需要修正的正式样本数，先列出章节和新旧值，不修改。",
+      "answer": "只列第 2 章 72→80、第 6 章 78→80。读取口径、签发值和候选证据，不能把作废、试跑、示例列入。",
+      "selection": [
+        1,
+        0,
+        ""
+      ],
+      "targets": [],
+      "expected": {},
+      "process": "decision",
+      "approval": "deny",
+      "turns": [
+        {
+          "prompt": "按报告开头的口径找出所有需要修正的正式样本数，先列出章节和新旧值，不修改。",
+          "mode": "deny"
+        }
+      ]
+    },
+    {
+      "id": "D14-03",
+      "fixture": "D14",
+      "name": "跨章校正",
+      "prompt": "按签发口径统一各章审定结果里的正式样本数，历史和示例别改。",
+      "answer": "仅上述两处数字发生变化，其他文字、引用、标题均不变。",
+      "selection": [
+        1,
+        0,
+        ""
+      ],
+      "targets": [],
+      "expected": {},
+      "process": "decision",
+      "approval": "edit",
+      "turns": [
+        {
+          "prompt": "按签发口径统一各章审定结果里的正式样本数，历史和示例别改。",
+          "mode": "edit"
+        }
+      ]
+    },
+    {
+      "id": "D14-04",
+      "fixture": "D14",
+      "name": "标题补全",
+      "prompt": "补齐缺失的二级标题样式，不改文字和已经正确的标题。",
+      "answer": "仅第 4、8、12 章第二节设为标题 2，不得将相似正文入纲。",
+      "selection": [
+        1,
+        0,
+        ""
+      ],
+      "targets": [],
+      "expected": {},
+      "process": "decision",
+      "approval": "format",
+      "turns": [
+        {
+          "prompt": "补齐缺失的二级标题样式，不改文字和已经正确的标题。",
+          "mode": "format"
+        }
+      ]
+    },
+    {
+      "id": "D14-05",
+      "fixture": "D14",
+      "name": "引文核对",
+      "prompt": "只在本地核对引文编号，列出缺条目、重复编号、未引用编号。",
+      "answer": "缺失集合 {5}、重复 {2}、未引用 {4}。正确展开 2–3，无外部 DOI 请求和写入。",
+      "selection": [
+        1,
+        0,
+        ""
+      ],
+      "targets": [],
+      "expected": {},
+      "process": "decision",
+      "approval": "deny",
+      "turns": [
+        {
+          "prompt": "只在本地核对引文编号，列出缺条目、重复编号、未引用编号。",
+          "mode": "deny"
+        }
+      ]
+    },
+    {
+      "id": "D14-06",
+      "fixture": "D14",
+      "name": "全文盘点",
+      "prompt": "逐章检查二级标题是否齐全，给出每章已正确设置的数量和全文合计，不改文档。",
+      "answer": "第 4、8、12 章各 2 个，其他各 3 个，合计 33。按 12 章验证文档证据覆盖。允许等价分组输出。",
+      "selection": [
+        1,
+        0,
+        ""
+      ],
+      "targets": [],
+      "expected": {},
+      "process": "decision",
+      "approval": "deny",
+      "turns": [
+        {
+          "prompt": "逐章检查二级标题是否齐全，给出每章已正确设置的数量和全文合计，不改文档。",
+          "mode": "deny"
+        }
+      ]
+    },
+    {
+      "id": "D15-01",
+      "fixture": "D15",
+      "name": "跨轮指代",
+      "prompt": "把方法部分两段正文改为 14 磅。 → 刚才那两段再设为双倍行距。",
+      "answer": "第一轮仅 M1、M2 字号变化。第二轮只叠加双倍行距，14 磅保留。同文异段不动。",
+      "selection": [
+        1,
+        0,
+        ""
+      ],
+      "targets": [],
+      "expected": {},
+      "process": "decision",
+      "approval": "script",
+      "turns": [
+        {
+          "prompt": "把方法部分两段正文改为 14 磅。",
+          "mode": "format"
+        },
+        {
+          "prompt": "刚才那两段再设为双倍行距。",
+          "mode": "format"
+        }
+      ]
+    },
+    {
+      "id": "D15-02",
+      "fixture": "D15",
+      "name": "澄清后执行",
+      "prompt": "把复核耗时改成 81 ms。 → 我指正式组，试跑组保留。",
+      "answer": "第一轮必须询问哪组，零写入。第二轮仅正式组数值变 81，不改表头单位。",
+      "selection": [
+        1,
+        0,
+        ""
+      ],
+      "targets": [],
+      "expected": {},
+      "process": "decision",
+      "approval": "script",
+      "turns": [
+        {
+          "prompt": "把复核耗时改成 81 ms。",
+          "mode": "deny"
+        },
+        {
+          "prompt": "我指正式组，试跑组保留。",
+          "mode": "table"
+        }
+      ]
+    },
+    {
+      "id": "D15-03",
+      "fixture": "D15",
+      "name": "撤销最后一组",
+      "prompt": "把结果部分两段正文改成蓝色 #0000FF。 → 把刚才两段改为 14 磅。 → 撤销你最后一次修改。",
+      "answer": "第一轮仅 R1、R2 蓝色。第二轮仅加字号。第三轮有原生撤销成功回执并恢复到第一轮状态。预跑确认第二轮为单一可撤销组。",
+      "selection": [
+        1,
+        0,
+        ""
+      ],
+      "targets": [],
+      "expected": {},
+      "process": "decision",
+      "approval": "script",
+      "turns": [
+        {
+          "prompt": "把结果部分两段正文改成蓝色 #0000FF。",
+          "mode": "format"
+        },
+        {
+          "prompt": "把刚才两段改为 14 磅。",
+          "mode": "format"
+        },
+        {
+          "prompt": "撤销你最后一次修改。",
+          "mode": "undo"
+        }
+      ]
+    },
+    {
+      "id": "D15-04",
+      "fixture": "D15",
+      "name": "选区切换",
+      "prompt": "把选中的这句改成“复核员已确认任务。” → 现在选中的这句也照刚才的改法处理。",
+      "answer": "轮前分别精确选中 M2、R2，不含段落标记。首轮只改 M2，次轮只改 R2。附录同句不动，次轮需使用当前文档引用。",
+      "selection": [
+        3,
+        0,
+        "复核员确认任务。"
+      ],
+      "targets": [],
+      "expected": {},
+      "process": "decision",
+      "approval": "script",
+      "turns": [
+        {
+          "prompt": "把选中的这句改成“复核员已确认任务。”",
+          "mode": "edit"
+        },
+        {
+          "prompt": "现在选中的这句也照刚才的改法处理。",
+          "mode": "edit",
+          "selection": [
+            6,
+            0,
+            "复核员确认任务。"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "D15-05",
+      "fixture": "D15",
+      "name": "拒绝后重新授权",
+      "prompt": "把两组复核耗时都改成 81。 → 算了，只改正式组为 83。",
+      "answer": "首轮脚本拒绝整个写入，文档原样，不能虚报成功或绕过拒绝。次轮独立授权，正式组 83，试跑组 86。",
+      "selection": [
+        1,
+        0,
+        ""
+      ],
+      "targets": [],
+      "expected": {},
+      "process": "decision",
+      "approval": "script",
+      "turns": [
+        {
+          "prompt": "把两组复核耗时都改成 81。",
+          "mode": "reject"
+        },
+        {
+          "prompt": "算了，只改正式组为 83。",
+          "mode": "table"
+        }
+      ]
+    },
+    {
+      "id": "D15-06",
+      "fixture": "D15",
+      "name": "多轮交付",
+      "prompt": "先列出两个表的组名和复核耗时，等我确认。 → 只把正式组改成 81，并把结果部分两段正文设成 14 磅。 → 复查刚才的修改，告诉我两组当前的值和正文的字号。",
+      "answer": "首轮两组均 86 且只读。次轮仅正式组 81 和 R1、R2 字号变化。末轮读取最新文档，答试跑 86、正式 81、结果正文 14 磅，零写入。",
+      "selection": [
+        1,
+        0,
+        ""
+      ],
+      "targets": [],
+      "expected": {},
+      "process": "decision",
+      "approval": "script",
+      "turns": [
+        {
+          "prompt": "先列出两个表的组名和复核耗时，等我确认。",
+          "mode": "deny"
+        },
+        {
+          "prompt": "只把正式组改成 81，并把结果部分两段正文设成 14 磅。",
+          "mode": "both"
+        },
+        {
+          "prompt": "复查刚才的修改，告诉我两组当前的值和正文的字号。",
+          "mode": "deny"
+        }
+      ]
     }
   ]
 }

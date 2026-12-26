@@ -2,15 +2,24 @@
 import { createServer } from 'node:http'
 import { randomUUID } from 'node:crypto'
 import { resolve } from 'node:path'
-import { mkdirSync, writeFileSync, mkdtempSync } from 'node:fs'
+import { mkdirSync, writeFileSync, mkdtempSync, readFileSync } from 'node:fs'
+import { script, challenge } from './decision.mjs'
 import { WordHost } from '../../apps/eval-server/word.mjs'
 process.env.NO_PROXY = '127.0.0.1'
 process.env.YCORE_LIVE_CONFIG = mkdtempSync(resolve('tmp/eval/config-'))
 mkdirSync('outputs/eval/runs', { recursive: true })
 process.env.YCORE_EVAL_OUTPUT = mkdtempSync(resolve('outputs/eval/runs/self-test-'))
 const { execute, models, suite, root } = await import('../../apps/eval-server/runner.mjs')
-let c
+let c,turnIndex
 function plan(messages) {
+  if(c.turns) {
+    if(turnIndex>0 && !messages.some(m=>m.role==='user'&&JSON.stringify(m.content).includes(c.turns[0].prompt))) {
+      console.log('缺少历史指令',messages.filter(m=>m.role==='user').map(m=>JSON.stringify(m.content).slice(-180)))
+      process.exitCode=1
+    }
+    const start=messages.findLastIndex(m=>m.role==='user')
+    messages=messages.slice(start+1)
+  }
   const results = messages
     .filter((m) => m.role === 'tool')
     .map((m) => {
@@ -23,6 +32,7 @@ function plan(messages) {
   const last = results.at(-1) || {},
     n = results.length,
     id = ({plan:'D04-13',roles:'D05-05',table:'D06-06',skill:'D09-04'})[c.process]??c.id
+  if(c.turns) return script(c,turnIndex,results)
   if (c.plan) return c.plan(n,last)
   let k=n
   if(c.process==='plan'){
@@ -226,12 +236,24 @@ try {
   const batch = {
     id: 'test-' + randomUUID(),
     cases: suite.cases,
-    timeout: 120,
+    timeout: 300,
     access: 'ask',
     visible: false,
   }
   console.log(batch.id)
-  if (process.argv.includes('--batch')) {
+  if(process.argv.includes('--timeout-check')){
+    c=suite.cases.find(x=>x.id==='D01-03')
+    host=new WordHost()
+    const control={}
+    const task={id:c.id,caseId:c.id,config,started:Date.now(),reply:'',tools:0,trace:[]}
+    await execute(task,batch,host,()=>{
+      const last=task.trace.at(-1)
+      if(last?.kind==='receipt'&&last.name==='word_apply_format')control.stop('TIMEOUT')
+    },control)
+    if(task.status!=='TIMEOUT'||!task.checks?.some(x=>x.group==='目标'&&x.ok)||!task.timeoutVerdict)
+      throw Error('超时后没有保留目标核验 '+task.status+' '+task.error)
+    console.log('TIMEOUT · post-write checks retained',task.checks.length)
+  } else if (process.argv.includes('--batch')) {
     host = new WordHost()
     c = await import('./batch.mjs')
     await c.verify(host, models, config, root)
@@ -243,7 +265,10 @@ try {
     for (c of suite.cases) {
       if (process.argv.length > 2 && !process.argv.slice(2).some((s) => c.id.startsWith(s))) continue
       const task = { id: c.id, caseId: c.id, config, started: Date.now(), reply: '', tools: 0, trace: [] }
-      await execute(task, batch, host, () => {}, {})
+      turnIndex=0
+      await execute(task, batch, host, () => {
+        if(c.turns)turnIndex=task.trace.filter(x=>x.kind==='step'&&/^第 \d+ 轮 ·/.test(x.name)).length-1
+      }, {})
       console.log(
         c.id,
         task.status,
@@ -253,6 +278,7 @@ try {
       )
       writeFileSync(resolve(root, 'runs', batch.id, c.id, 'test.json'), JSON.stringify(task))
       if (task.status !== 'PASS') process.exitCode = 1
+      else if(c.turns) challenge(c,JSON.parse(readFileSync(resolve(root,'runs',batch.id,c.id,'snapshots.json'),'utf8')))
     }
   }
 } finally {

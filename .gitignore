@@ -164,3 +164,4 @@ Thumbs.db
 
 # Synthetic Word Eval fixtures only
 !eval/fixtures/D0*.docx
+!eval/fixtures/D1[0-5]-*.docx

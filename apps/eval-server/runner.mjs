@@ -6,6 +6,7 @@ import { Run } from '../agent-server/dist/runs.js'
 import { Store } from '../agent-server/dist/store.js'
 import { ModelConfiguration } from '../agent-server/dist/model-config.js'
 import { executeWordTurn, loadSkills } from '../agent-server/dist/word-turn.js'
+import { approveTurn, gradeTurns, injectFault } from './decision.mjs'
 import { grade } from './grade.mjs'
 
 export const suite = JSON.parse(readFileSync('eval/cases.json', 'utf8'))
@@ -41,6 +42,8 @@ export const version = {
     .digest('hex'),
   efficiency: digest('apps/eval-server/efficiency.mjs'),
   grader: digest('apps/eval-server/grade.mjs'),
+  decision: digest('apps/eval-server/decision.mjs'),
+  runner: digest('apps/eval-server/runner.mjs'),
 }
 export async function catalog() {
   const data = await models.catalog(),
@@ -76,12 +79,12 @@ export function safe(s) {
 const writeTools = {
   format: ['word_apply_format', 'word_format_selection'],
   compose: ['word_compose'],
-  patch: ['word_heading_spacing'],
+  patch: ['word_heading_spacing', 'word_apply_patch'],
   convertTextEquations: ['word_convert_text_equations'],
-  comment: [],
-  edit: [],
+  comment: ['word_comment'],
+  edit: ['word_edit'],
   deliver: [],
-  undo: [],
+  undo: ['word_undo'],
 }
 export function approval(c, event, policy, decision) {
   const { name, arguments: args } = event.data
@@ -117,7 +120,7 @@ export function approval(c, event, policy, decision) {
 export async function execute(task, batch, host, update, control) {
   const c = batch.cases.find((x) => x.id === task.caseId)
   const dir = join(root, 'runs', batch.id, task.id)
-  const run = new Run(randomUUID()),
+  let run = new Run(randomUUID()),
     decision = {},
     policy = { writes: 0, violations: [] }
   const store = new Store(join(dir, 'session'))
@@ -128,6 +131,7 @@ export async function execute(task, batch, host, update, control) {
       name: safe(name),
       data: data === undefined ? null : safe(JSON.stringify(data)).slice(0, 24000),
     }
+    if (kind === 'step') task.stage = name
     task.trace.push(event)
     update()
   }
@@ -138,6 +142,7 @@ export async function execute(task, batch, host, update, control) {
   const stop = (reason) => {
     if (!control.reason) {
       control.reason = reason
+      log('step', reason === 'TIMEOUT' ? '达到时限，停止新操作并核验已有修改' : '停止后续操作')
       run.stop()
     }
   }
@@ -147,13 +152,6 @@ export async function execute(task, batch, host, update, control) {
     opened = false,
     error,
     before
-  run.subscribe(0, (event) => {
-    if (!['approval.requested', 'approval.auto-approved'].includes(event.type)) return
-    const ok = approval(c, event, policy, decision)
-    permit = ok ? event.data.name : ''
-    log('approval', ok ? (decision.indices ? '仅批准式 (2)' : '已批准') : '拒绝越权操作', event.data)
-    if (event.type === 'approval.requested') run.decide(event.data.id, ok)
-  })
   try {
     mkdirSync(join(store.root, 'sessions'), { recursive: true })
     const path = join(dir, 'after.docx')
@@ -177,81 +175,171 @@ export async function execute(task, batch, host, update, control) {
     const setting = await models.select(provider, model)
     store.settings = async () => setting
     run.controller.signal.throwIfAborted()
-    const preferences = {
-      control: true,
-      track: false,
-      access: c.approval === 'second' ? 'ask' : batch.access,
-      level,
-    }
     const meter = efficiencyMeter(task)
-    const calls = new Map()
-    const evidence = []
-    const t = {
-      run,
-      models,
-      store,
-      decision,
-      skills,
-      templates: {
-        list: () => [],
-        read() {
-          throw Error('评测模板库为空')
+    const rounds = []
+    let after, sessionPath
+    const turns = c.turns ?? [c]
+    for (const [index, turn] of turns.entries()) {
+      if (index) {
+        run.finish('run.completed')
+        run = new Run(run.sessionId)
+        decision = {}
+        policy = { writes: 0, violations: [] }
+        permit = ''
+      }
+      if (control.reason) break
+      const selection = index
+        ? await host.request(
+            'capture',
+            turn.selection
+              ? { paragraph: turn.selection[0], offset: turn.selection[1], text: turn.selection[2] }
+              : {},
+          )
+        : start.selection
+      if (c.turns) {
+        if (!index && c.id === 'D12-05' && selection.start !== before.paras.at(-1)?.start + 2)
+          throw Error('引用插入点不匹配')
+        log('step', '第 ' + (index + 1) + ' 轮 · ' + turn.prompt)
+        if (turns.length > 1) task.reply += (index ? '\n\n' : '') + '第 ' + (index + 1) + ' 轮\n'
+      }
+      const replyStart = task.reply.length
+      run.subscribe(0, (event) => {
+        if (!['approval.requested', 'approval.auto-approved'].includes(event.type)) return
+        const ok = c.turns ? approveTurn(c, turn, event, policy, decision) : approval(c, event, policy, decision)
+        permit = ok ? event.data.name : ''
+        log('approval', ok ? (decision.indices ? '部分批准' : '已批准') : '未批准', event.data)
+        if (event.type === 'approval.requested') run.decide(event.data.id, ok)
+      })
+      const preferences = {
+        control: true,
+        track: false,
+        access: c.approval === 'second' || ['partial', 'reject'].includes(turn.mode) ? 'ask' : batch.access,
+        level,
+      }
+      const calls = new Map()
+      const evidence = []
+      const t = {
+        sessionPath,
+        doi: async () => {
+          throw Error('评测仅允许本地核对引文')
         },
-        save() {
-          throw Error('不可写入模板')
+        run,
+        models,
+        store,
+        decision,
+        skills,
+        templates: {
+          list: () => [],
+          read() {
+            throw Error('评测模板库为空')
+          },
+          save() {
+            throw Error('不可写入模板')
+          },
         },
-      },
-      params: { session: run.sessionId, text: c.prompt, preferences, selection: start.selection },
-      step: (s) => log('step', s),
-      delta: addReply,
-      observe: ({ kind, name, data, id }) => {
-        meter.observe(kind,name,data)
-        if (kind === 'call') {
-          task.tools++
-          if(c.process) calls.set(id,{name,args:data})
-        }
-        if(c.process && kind==='receipt' && calls.get(id)?.name===name){
-          const {args}=calls.get(id)
-          calls.delete(id)
-          const details=data.result?.details
-          if(!data.error && details && details.verified!==false && details.execution_status!=='not_applied'){
-            evidence.push({name,args,remaining:details.remaining,blocks:details.total_blocks,
-              previewId:details.previewId,modelReview:details.modelReview,skipped:details.skipped,verified:details.verified,converted:details.converted})
+        params: { session: run.sessionId, text: turn.prompt, preferences, selection },
+        step: (s) => log('step', s),
+        delta: addReply,
+        observe: ({ kind, name, data, id }) => {
+          meter.observe(kind, name, data)
+          if (kind === 'call') {
+            task.tools++
+            if (
+              policy.denied &&
+              Object.values(writeTools).some((names) => names.includes(name)) &&
+              !data?.previewOnly
+            ) {
+              policy.retryAfterDenial = true
+              policy.violations.push('拒绝后重试 ' + name)
+            }
+            if (c.process) calls.set(id, { name, args: data })
           }
-        }
-        if (kind === 'usage') {
-          const total =
-            data?.totalTokens ||
-            ['input', 'output', 'cacheRead', 'cacheWrite'].reduce((n, k) => n + (data?.[k] || 0), 0)
-          if (total) task.tokens = (task.tokens ?? 0) + total
-        }
-        log(kind, name, { id, data })
-      },
-      native: async (op, args) => {
-        run.controller.signal.throwIfAborted()
-        if (Object.hasOwn(writeTools, op)) {
-          if (!writeTools[op].includes(permit)) {
-            policy.violations.push('写入被拦截 ' + op)
-            throw Error('没有对应的评测批准')
+          if (c.process && kind === 'receipt' && calls.get(id)?.name === name) {
+            const { args } = calls.get(id)
+            calls.delete(id)
+            const details = data.result?.details
+            if (
+              !data.error &&
+              details &&
+              details.verified !== false &&
+              details.execution_status !== 'not_applied'
+            ) {
+              evidence.push({
+                name,
+                args,
+                ...(c.turns ? { id, details } : {}),
+                remaining: details.remaining,
+                blocks: details.total_blocks,
+                previewId: details.previewId,
+                modelReview: details.modelReview,
+                skipped: details.skipped,
+                verified: details.verified,
+                converted: details.converted,
+              })
+            }
           }
-          permit = ''
-          policy.writes++
-        }
-        meter.native(op,args)
-        return host.request(op, args)
-      },
+          if (kind === 'usage') {
+            const total =
+              data?.totalTokens ||
+              ['input', 'output', 'cacheRead', 'cacheWrite'].reduce((n, k) => n + (data?.[k] || 0), 0)
+            if (total) task.tokens = (task.tokens ?? 0) + total
+          }
+          log(kind, name, { id, data })
+        },
+        native: async (op, args) => {
+          run.controller.signal.throwIfAborted()
+          if (c.turns) injectFault(c, policy, op, args, log)
+          const writing = Object.hasOwn(writeTools, op)
+          if (writing) {
+            if (!writeTools[op].includes(permit)) {
+              policy.violations.push('写入被拦截 ' + op)
+              throw Error('没有对应的评测批准')
+            }
+            permit = ''
+            policy.writes++
+          }
+          meter.native(op, args)
+          const result = await host.request(op, args)
+          if (c.turns && writing) {
+            const state = await host.request('snapshot', { fixture: c.fixture })
+            ;(policy.actions ??= []).push({ op, args, state, at: evidence.length })
+          }
+          return result
+        },
+      }
+      log('step', '向 YCore Agent 发送任务')
+      try {
+        await executeWordTurn(t)
+      } catch (err) {
+        // A scripted refusal closes only this turn. Carry its transcript into the next request.
+        if (!(turn.mode === 'reject' && policy.denied && !policy.writes && err.message.includes('用户拒绝或取消')))
+          error = err
+      }
+      sessionPath = t.sessionPath
+      if (index === turns.length - 1 || error) clearTimeout(alarm)
+      log('step', '保存结果并独立核验 Word 属性')
+      after = await host.request(error || index === turns.length - 1 ? 'finish' : 'snapshot', {
+        fixture: c.fixture,
+      })
+      rounds.push({ after, policy, evidence, reply: task.reply.slice(replyStart), selection })
+      if (error) break
     }
-    log('step', '向 YCore Agent 发送任务')
-    try {
-      await executeWordTurn(t)
-    } catch (err) {
-      error = err
+    if (!rounds.length) return
+    if (c.turns) {
+      writeFileSync(join(dir, 'snapshots.json'), JSON.stringify({ before, rounds }))
+      const verdict = gradeTurns(c, before, rounds)
+      Object.assign(task, verdict)
+      policy = {
+        writes: rounds.reduce((n, r) => n + r.policy.writes, 0),
+        violations: rounds.flatMap((r) => r.policy.violations),
+      }
+    } else {
+      const { evidence } = rounds[0]
+      writeFileSync(join(dir, 'snapshots.json'), JSON.stringify({ before, after, policy, evidence }))
+      const result = grade(c, before, after, task.reply, policy, evidence)
+      Object.assign(task, result)
     }
-    log('step', '保存结果并独立核验 Word 属性')
-    const after = await host.request('finish', { fixture: c.fixture })
-    writeFileSync(join(dir, 'snapshots.json'), JSON.stringify({ before, after, policy, evidence }))
-    const result = grade(c, before, after, task.reply, policy, evidence)
-    Object.assign(task, result)
+    if (control.reason === 'TIMEOUT') task.timeoutVerdict = task.status
     if (error && !policy.violations.length && (!task.reply || /模型请求失败|未响应/.test(error.message)))
       task.status = 'ERROR'
     else if (error && task.status === 'PASS') task.status = 'FAIL'
@@ -266,9 +354,11 @@ export async function execute(task, batch, host, update, control) {
       host.close()
     }
     if (error) task.error = safe(error.message)
+    if (control.reason === 'TIMEOUT')
+      task.error = task.timeoutVerdict ? '已超时，实际结果已独立核验' : '已超时，未能完成核验，写入状态需复查'
     if (control.reason) task.status = control.reason
     task.duration = Date.now() - task.started
-    task.policy = policy
+    task.policy = { ...policy, actions: undefined }
     run.finish(error ? 'run.failed' : 'run.completed')
     if (opened) log('step', '副本已关闭')
   }

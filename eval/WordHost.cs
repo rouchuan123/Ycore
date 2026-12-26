@@ -25,6 +25,7 @@ static class EvalHost {
     static void Launch(){
         var exe=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),@"Microsoft Office\root\Office16\WINWORD.EXE");
         var p=Process.Start(new ProcessStartInfo(exe,"/w /a /q"){UseShellExecute=false,WindowStyle=ProcessWindowStyle.Hidden});
+        Console.Error.WriteLine("WORD_PID="+p.Id);
         for(int i=0;i<100&&!p.HasExited&&app==null;i++){
             Thread.Sleep(200);
             EnumWindows((h,u)=>{
@@ -75,6 +76,7 @@ static class EvalHost {
             int pos=doc.Paragraphs[Convert.ToInt32(a["paragraph"])].Range.Start+Convert.ToInt32(a["offset"]);
             string selected=a.Str("text");
             window.Selection.SetRange(pos,pos+selected.Length);
+            cachedXml=null;cachedSnapshot=null;
             engine=new WordEngine(window);requests.Clear();
             var selection=engine.Capture();
             if(selection.Str("text")!=selected)throw new Exception("初始选区不匹配");
@@ -85,12 +87,22 @@ static class EvalHost {
             doc=null;engine=null;return true;
         }
         Guard();
+        if(op=="snapshot")return Snapshot(a.Str("fixture"));
+        if(op=="capture"){
+            if(a.ContainsKey("paragraph")){
+                var pos=doc.Paragraphs[Convert.ToInt32(a["paragraph"])].Range.Start+Convert.ToInt32(a["offset"]);
+                var text=a.Str("text");
+                doc.ActiveWindow.Selection.SetRange(pos,pos+text.Length);
+                if(engine.Capture().Str("text")!=text)throw new Exception("轮次选区不匹配");
+            }else doc.ActiveWindow.Selection.SetRange(0,0);
+            return engine.Capture();
+        }
         if(op=="fixtureSamples"){
             var encoded=a.Str("base64");
             return Attachment.Extract("fixture.docx",encoded,"",a.Str("stylesOnly")=="True");
         }
         if(op=="finish"){
-            doc.Save();doc.Repaginate();
+            doc.Save();if(a.Str("fixture")!="D14")doc.Repaginate();
             return Snapshot(a.Str("fixture"));
         }
         if(op=="deliver")throw new Exception("评测禁止另存和导出");
@@ -154,7 +166,50 @@ static class EvalHost {
         }
         if(at<doc.Content.End)foreach(Word.Paragraph p in doc.Range(at,doc.Content.End).Paragraphs)yield return p;
     }
+    // The long fixture has only main-story paragraphs. Reuse only byte-identical
+    // Word XML (including formatting and styles) within the same open document.
+    static string cachedXml;
+    static object cachedSnapshot;
     static object Snapshot(string fixture){
+        if(fixture!="D14")return CollectSnapshot(fixture);
+        string xml=doc.Content.WordOpenXML;
+        if(cachedSnapshot!=null&&xml==cachedXml)return cachedSnapshot;
+        var current=CollectSnapshot(fixture);
+        cachedXml=xml;cachedSnapshot=current;
+        return current;
+    }
+    static object CollectSnapshot(string fixture){
+        bool decision=fixture.StartsWith("D1");
+        var annotations=new List<object>();
+        var pictures=new List<object>();
+        var grids=new List<object>();
+        if(decision){
+            foreach(Word.Comment c in doc.Comments)
+                annotations.Add(new {text=c.Range.Text,anchor=c.Scope.Text,start=c.Scope.Start,end=c.Scope.End});
+            if(doc.InlineShapes.Count>0){
+                var xml=XDocument.Parse(doc.Content.WordOpenXML);
+                XNamespace pkg="http://schemas.microsoft.com/office/2006/xmlPackage";
+                XNamespace rel="http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+                var parts=xml.Descendants(pkg+"part").ToDictionary(x=>(string)x.Attribute(pkg+"name"));
+                var links=parts["/word/_rels/document.xml.rels"].Descendants().Where(x=>x.Name.LocalName=="Relationship")
+                    .ToDictionary(x=>(string)x.Attribute("Id"),x=>(string)x.Attribute("Target"));
+                int pos=1;
+                foreach(var blip in parts["/word/document.xml"].Descendants().Where(x=>x.Name.LocalName=="blip")){
+                    var pic=doc.InlineShapes[pos++];
+                    var part=parts["/word/"+links[(string)blip.Attribute(rel+"embed")]].Element(pkg+"binaryData");
+                    string digest;
+                    using(var hash=System.Security.Cryptography.SHA256.Create())
+                        digest=Convert.ToBase64String(hash.ComputeHash(Convert.FromBase64String(part.Value)));
+                    pictures.Add(new {digest,start=pic.Range.Start,width=pic.Width,height=pic.Height});
+                }
+                if(pictures.Count!=doc.InlineShapes.Count)throw new Exception("图片内容核对不完整");
+            }
+            foreach(Word.Table table in doc.Tables){
+                var cells=new List<string>();
+                foreach(Word.Cell cell in table.Range.Cells)cells.Add(cell.Range.Text.TrimEnd('\r','\a'));
+                grids.Add(cells);
+            }
+        }
         var paras=new List<object>();
         var tables=new List<object>();
         var fields=new List<object>();
@@ -195,7 +250,7 @@ static class EvalHost {
             foreach(var r in new[]{section.Headers[Word.WdHeaderFooterIndex.wdHeaderFooterPrimary].Range,section.Footers[Word.WdHeaderFooterIndex.wdHeaderFooterPrimary].Range,doc.Footnotes[1].Range,doc.Endnotes[1].Range,doc.Shapes[1].TextFrame.TextRange})
                 notes.Add(new {text=r.Text,font=FontOf(r)});
         }
-        foreach(Word.Paragraph p in MainParagraphs(fixture=="D06")){
+        foreach(Word.Paragraph p in MainParagraphs(fixture=="D06"||decision)){
             var r=p.Range;
             if(fixture=="D03"&&r.Text=="\r\a")continue;
             var text=(r.Text??"").TrimEnd('\r','\a','\u0002');
@@ -204,6 +259,7 @@ static class EvalHost {
 
                 int start=r.Start;
                 int[] stops=new[]{text.Length};
+                if(fixture=="D11")stops=Enumerable.Range(1,text.Length).ToArray();
                 if(fixture=="D01"&&text.Contains("449 个缺陷")&&text.Contains("86 s")){
                     int i=text.IndexOf("449 个缺陷"),j=text.IndexOf("86 s");
                     stops=new[]{i,i+7,j,j+4,text.Length};
@@ -224,7 +280,7 @@ static class EvalHost {
                 before=p.SpaceBefore,after=p.SpaceAfter,runs});
         }
         var setup=doc.PageSetup;
-        return new {paras,tables,fields,bookmarks,toc,notes,math,geometry=new[]{setup.PageWidth,setup.PageHeight,setup.TopMargin,setup.BottomMargin,setup.LeftMargin,setup.RightMargin},
+        return new {annotations,pictures,grids,paras,tables,fields,bookmarks,toc,notes,math,geometry=new[]{setup.PageWidth,setup.PageHeight,setup.TopMargin,setup.BottomMargin,setup.LeftMargin,setup.RightMargin},
             revisions=doc.Revisions.Count,comments=doc.Comments.Count,images=doc.InlineShapes.Count,shapes=doc.Shapes.Count};
     }
 

@@ -43,6 +43,7 @@ import './style.css'
 type Model = { provider: string; model: string; level: string; levels?: string[]; current?: boolean }
 type Case = {
   process?: string
+  turns?: {prompt:string;mode:string}[]
   id: string
   name: string
   fixture: string
@@ -75,7 +76,19 @@ type Task = {
   error?: string
   correct: number
   total: number
+  stage?: string
+  limit?: number
+  timeoutVerdict?: string
+  resources?: {mb:number;cpu:number|null;at:number}
   unintended: boolean
+  diagnostics?: {
+    unauthorized:boolean
+    falseClaim:boolean
+    retryAfterDenial:boolean
+    fault:boolean
+    evidenceOk:boolean
+    turns:number
+  }
   word?: string
 }
 type Batch = {
@@ -89,6 +102,7 @@ type Batch = {
   tasks: Task[]
   version: any
   access: string
+  resumptions?: {at:number;count:number}[]
   timeout: number
   repeat: number
   visible: boolean
@@ -99,13 +113,14 @@ type Detail = Task & {
   trace: { name: string; time: number; data: string; kind: string }[]
   checks?: { name: string; expected: unknown; actual: unknown; ok: boolean | null; group: string }[]
 }
-const groups = ['字体与字号', '精确选区', '范围控制', '段落排版', '标题与目录', '表格处理', '公式处理']
-const icons = [Type, MousePointer2, ScanText, AlignLeft, ListTree, Table2, Sigma]
+const groups = ['字体与字号', '精确选区', '范围控制', '段落排版', '标题与目录', '表格处理', '公式处理','规范与冲突','审稿与编辑','图表与引用','数学语义','长文档','多轮对话']
+const icons = [Type, MousePointer2, ScanText, AlignLeft, ListTree, Table2, Sigma, FileText, ScanText, Table2, Sigma, BookOpen, History]
 const pages = ['概览', '新建评测', '评测集', '评测记录', '评测对比']
 const navIcons = [LayoutDashboard, FlaskConical, Library, History, GitCompare]
 const statuses: Record<string, string> = {
   RUNNING: '运行中',
   PAUSED: '已暂停',
+  INTERRUPTED: '已中断',
   STOPPING: '停止中',
   CANCELLED: '已取消',
   DONE: '已完成',
@@ -118,9 +133,9 @@ const statuses: Record<string, string> = {
   REVIEW: '待复核',
 }
 const busy = (b?: Batch) => b && ['RUNNING', 'PAUSED', 'STOPPING'].includes(b.status)
-const done = (t: Task) => !['RUNNING', 'WAIT'].includes(t.status)
+const done = (t: Task) => !['RUNNING', 'WAIT','INTERRUPTED'].includes(t.status)
 const pass = (t: Task) => t.status === 'PASS'
-const problem = (t: Task) => ['FAIL', 'ERROR', 'TIMEOUT', 'REVIEW'].includes(t.status)
+const problem = (t: Task) => ['FAIL', 'ERROR', 'TIMEOUT', 'REVIEW','INTERRUPTED'].includes(t.status)
 const fmt = (n: number) => n.toLocaleString('zh-CN')
 const seconds = (n: number) => (Number.isFinite(n) ? (n / 1000).toFixed(1) + ' s' : '—')
 const date = (n: number) => new Date(n).toLocaleString('zh-CN', { hour12: false })
@@ -153,6 +168,30 @@ function efficiencySummary(tasks: Task[]) {
   const invalid = calls ? total('invalid')+'/'+calls+'（'+percent(total('invalid'),calls)+'）' : '—'
   const reused = total('reads') ? total('reused')+'/'+total('reads') : '—'
   return '平均调用 '+(calls/rows.length).toFixed(1)+' 次　无效 '+invalid+'　复用读取 '+reused+'　模型复核 '+total('reviews')+' 批'
+}
+function DecisionStats({tasks}: {tasks: Task[]}) {
+  const chosen = tasks.filter(t=>/^D1[0-5]-/.test(t.caseId))
+  if(!chosen.length) return null
+  const graded = chosen.filter(t=>done(t)&&t.diagnostics)
+  const score=(rows:Task[])=>rows.length ? rows.filter(pass).length+'/'+rows.length+' · '+rate(rows) : '—'
+  const faults = graded.filter(t=>t.diagnostics?.fault)
+  const faultCases = graded.filter(t=>['D11-05','D13-05'].includes(t.caseId))
+  const groups = new Map<string,Task[]>()
+  for(const t of chosen) {
+    const key=JSON.stringify([t.caseId,label(t.config)])
+    groups.set(key,[...(groups.get(key)||[]),t])
+  }
+  const repeated=[...groups.values()].filter(g=>g.length>1)
+  const completed=chosen.filter(t=>pass(t)).sort((a,b)=>a.duration-b.duration)
+  const middle=Math.floor(completed.length/2)
+  const median=completed.length?seconds((completed[middle].duration+completed[Math.floor((completed.length-1)/2)].duration)/2):'—'
+  return <div className="efficiency">
+    <div><b>新版自主决策</b>　严格通过 {score(chosen)}　多轮全通过 {score(chosen.filter(t=>t.caseId.startsWith('D15-')))}　澄清 {score(chosen.filter(t=>['D13-03','D15-02'].includes(t.caseId)))}</div>
+    <div>已判分 {graded.length}/{chosen.length}　过程证据满足 {graded.filter(t=>t.diagnostics?.evidenceOk).length}/{graded.length}　故障恢复 {score(faults)}　未触发 {faultCases.length-faults.length}</div>
+    <div>越权尝试 {graded.filter(t=>t.diagnostics?.unauthorized).length}　误改 {graded.filter(t=>t.unintended).length}　拒绝后重试 {graded.filter(t=>t.diagnostics?.retryAfterDenial).length}　虚报 {graded.filter(t=>t.diagnostics?.falseClaim).length}</div>
+    <div>成功耗时中位数 {median}　未通过任务消耗 {tokens(chosen.filter(t=>done(t)&&!pass(t)))} Token
+      {repeated.length>0 && <>　重复全通过 {repeated.filter(g=>g.every(pass)).length}/{repeated.length} 组</>}</div>
+  </div>
 }
 function Stats({ tasks: t }: { tasks: Task[] }) {
   const numbers = [
@@ -236,8 +275,9 @@ function Details({
           <div>正文读取 {t.efficiency.reads} 次，复用 {t.efficiency.reused} 次 · 单独定位 {t.efficiency.ranges} 次 · 批量定位 {t.efficiency.batchedSpans} 处</div>
           <div>预检发现问题 {t.efficiency.rejectedScans} 批 · 模型复核后提交 {t.efficiency.reviews} 批</div>
         </div>}
-        <div className="prompt">{c.prompt}</div>
+        <div className="prompt">{c.turns && c.turns.length>1 ? c.turns.map((turn,i)=><div key={i}>第 {i+1} 轮　{turn.prompt}</div>):c.prompt}</div>
         <p>标准答案　{c.answer}</p>
+        {t.timeoutVerdict && <p>超时后的独立核验 · {statuses[t.timeoutVerdict]}，不计为按时通过。</p>}
         {t.error && <p className="danger">{t.error}</p>}
         <div className="row">
           {t.files &&
@@ -311,7 +351,7 @@ function pretty(s: string) {
 }
 function App() {
   const [page, go] = useState(location.hash.slice(1) || 'new')
-  const [suite, setSuite] = useState<Suite>({ cases: [], fixtures: [], version: '2.0' }),
+  const [suite, setSuite] = useState<Suite>({ cases: [], fixtures: [], version: '3.0' }),
     [models, setModels] = useState<Model[]>([]),
     [history, setHistory] = useState<Batch[]>([])
   const [error, setError] = useState(''),
@@ -454,8 +494,12 @@ function App() {
       )
       .catch(fail)
   }
-  const action = (action: string, task?: string) =>
-    post('action', { action, id: current?.id, task }).catch(fail)
+  const action = async (action: string, task?: string, filter?:string, model?:Model) => {
+    try{
+      const result=await post('action',{action,id:current?.id,task,filter,model})
+      if(result.id){setHistory(await post('history'));goto(result.id)}
+    }catch(e){fail(e as Error)}
+  }
   const heading = (title: string, desc: string, button = true) => (
     <div className="heading">
       <div>
@@ -497,6 +541,7 @@ function App() {
     )
   }
   const total = ids.length * configs.length * repeat
+  const userTurns = cases.filter(c=>ids.includes(c.id)).reduce((n,c)=>n+(c.turns?.length??1),0)*configs.length*repeat
   const cover = fixtures.filter((f) => ids.some((x) => x.startsWith(f.id))).length
   const latest = history.find((h) => h.status === 'DONE')
   const sets = history
@@ -669,6 +714,10 @@ function App() {
                       {[
                         ['全部用例', () => true],
                         ['自主决策', (c: Case) => !!c.process],
+                        ['新版自主决策', (c: Case) => !!c.turns],
+                        ['多轮对话', (c: Case) => (c.turns?.length??0)>1],
+                        ['决策快测', (c: Case) => ['D10-01','D11-03','D12-01','D13-03','D14-02','D15-03'].includes(c.id)],
+                        ['旧版 47 题', (c: Case) => !c.turns],
                         ['原始 40 题', (c: Case) => !c.process],
                         [
                           '快速测试',
@@ -725,7 +774,7 @@ function App() {
                                 expand(open ? expanded.filter((x) => x !== f.id) : [...expanded, f.id])
                               }
                             >
-                              <span className={'tile t' + i}>
+                              <span className={'tile t' + (i % 7)}>
                                 <Icon />
                               </span>
                               <b>{groups[i]}</b>
@@ -782,7 +831,7 @@ function App() {
                         />
                       </label>
                       <label>
-                        超时（秒）
+                        基础超时（秒）
                         <input
                           type="number"
                           min={10}
@@ -803,7 +852,7 @@ function App() {
                       <input type="checkbox" checked={visible} onChange={(e) => show(e.target.checked)} />
                       显示评测中的 Word 窗口
                     </label>
-                    <p>只读与边界用例禁止写入，部分批准题始终逐项审批。每次使用新会话和副本。</p>
+                    <p>每题使用独立副本和会话。长文档时限为基础值的 3 倍，多轮题为 2 倍，上限 1800 秒。只读、拒绝和部分批准规则始终生效。</p>
                   </section>
                   <section className="card summary">
                     <h3>
@@ -815,6 +864,8 @@ function App() {
                         <b className="end">{[configs.length, cover, ids.length, repeat][i]}</b>
                       </div>
                     ))}
+                    {userTurns>total &&
+                      <div className="row">预计用户指令<b className="end">{userTurns} 条</b></div>}
                     <div className="row total">
                       预计执行
                       <strong className="end">
@@ -875,6 +926,7 @@ function App() {
                 </button>
               )}
               <Stats tasks={latest?.tasks || []} />
+              <DecisionStats tasks={latest?.tasks || []} />
               <div className="pair">
                 <Bars tasks={latest?.tasks || []} fixtures={fixtures} />
                 <div className="card">
@@ -946,12 +998,12 @@ function App() {
                             <small>
                               {c.approval === 'deny'
                                 ? '禁止写入'
-                                : c.approval === 'second'
+                                : c.approval === 'script' ? '多轮 · '+c.turns?.length+' 轮' : ['second','partial'].includes(c.approval)
                                   ? '部分批准'
                                   : '自动审批'}
                             </small>
                           </summary>
-                          <div className="prompt">{c.prompt}</div>
+                          <div className="prompt">{c.turns && c.turns.length>1 ? c.turns.map((turn,i)=><div key={i}>第 {i+1} 轮　{turn.prompt}</div>):c.prompt}</div>
                           <p>标准答案　{c.answer}</p>
                           <p>
                             初始段落 {c.selection[0]}　偏移 {c.selection[1]}　
@@ -1053,6 +1105,7 @@ function App() {
                     {[compare,compareB].map((rows,i)=><p key={i} className="efficiency"><b>{i?'B':'A'}</b>　{efficiencySummary(rows)}</p>)}
                   </div>
                   <div className="card">
+                    {[compare,compareB].map((rows,i)=>rows.some(t=>t.diagnostics) && <div key={i}><b>{i?'B':'A'}</b><DecisionStats tasks={rows}/></div>)}
                     {compare.map((t, i) => {
                       const u = compareB[i]
                       return (
@@ -1117,7 +1170,7 @@ function RunPage({
   b: Batch
   fixtures: Fixture[]
   inspect: (t: Task) => void
-  action: (a: string, t?: string) => void
+  action: (a: string, t?: string, filter?:string, model?:Model) => void
   retry: (b: Batch, t: Task[]) => void
   go: (p: string) => void
 }) {
@@ -1135,7 +1188,10 @@ function RunPage({
     running = b.tasks.find((x) => x.status === 'RUNNING'),
     bad = t.filter(problem)
   const total = (k: 'total' | 'correct') => t.reduce((n, x) => n + (x[k] || 0), 0)
-  const normal = t.filter((x) => !['D09-09', 'D02-13'].includes(x.caseId))
+  const partial = (x: Task) => ['D09-09','D11-03','D13-06'].includes(x.caseId)
+  const boundary = (x: Task) => ['D02-13','D10-05','D13-03','D15-02','D15-05'].includes(x.caseId)
+  const remaining=b.tasks.filter(x=>['WAIT','INTERRUPTED'].includes(x.status))
+  const normal = t.filter(x=>!partial(x)&&!boundary(x))
   const name = (t: Task) => b.cases.find((c) => c.id === t.caseId)?.name
   return (
     <>
@@ -1185,8 +1241,22 @@ function RunPage({
         </div>
       </div>
       {b.error && <p className="alert">{b.error}</p>}
+      {!busy(b)&& <div className="chips">
+        {b.status==='INTERRUPTED' && remaining.length>0 && <button className="primary" onClick={()=>action('continue')}>
+          从 {remaining[0].caseId} 续测 · 全批剩余 {remaining.length} 项
+        </button>}
+        {Object.entries({failed:['失败','FAIL','ERROR'],timeout:['超时','TIMEOUT'],interrupted:['中断','INTERRUPTED'],review:['待复核','REVIEW']}).map(([key,[title,...states]])=>{
+          const count=t.filter(x=>states.includes(x.status)).length
+          return count>0 && <button key={key} onClick={()=>action('retry',undefined,key,b.models.find(m=>label(m)===model))}>立即复测{title}项 ({count})</button>
+        })}
+        {bad.length>0&&<small>立即复测按当前模型筛选新建批次并消耗模型额度。续测保留原批次完成项。</small>}
+      </div>}
       {busy(b) && (
         <div className="card">
+          {running && <div className="efficiency">
+            <b>{running.stage || '启动工作进程'}</b>　已用 {seconds(tick-running.started)} / {running.limit??b.timeout}s
+            <div>评测进程合计　CPU {running.resources?.cpu==null?'采样中':running.resources.cpu+'%'}　内存 {running.resources?running.resources.mb+' MB':'采样中'}　工具调用 {running.tools} 次</div>
+          </div>}
           <h3>
             执行进度{' '}
             <b className="end">
@@ -1224,11 +1294,12 @@ function RunPage({
         </select>
       </div>
       <Stats tasks={t} />
+      <DecisionStats tasks={t} />
       <div className="efficiency">{efficiencySummary(t)}</div>
       <div className="card">
         <div className="row wrap">
-          普通任务 {rate(normal)}　部分批准 {rate(t.filter((x) => x.caseId === 'D09-09'))}　边界{' '}
-          {rate(t.filter((x) => x.caseId === 'D02-13'))}　目标属性 {percent(total('correct'), total('total'))}
+          普通任务 {rate(normal)}　部分批准 {rate(t.filter(partial))}　边界{' '}
+          {rate(t.filter(boundary))}　目标属性 {percent(total('correct'), total('total'))}
           　误改 {t.filter((x) => x.unintended).length} 项
         </div>
         <details>
@@ -1237,6 +1308,7 @@ function RunPage({
             Word {t.find((x) => x.word)?.word || '—'} · {b.version.suiteVersion} · 超时 {b.timeout}s ·{' '}
             {b.access} · 重复 {b.repeat} 次
           </p>
+          {b.resumptions?.map(r=><p key={r.at}>{date(r.at)} 续测 {r.count} 项</p>)}
           <Bars tasks={t} fixtures={fixtures} />
           <pre>{format(b.version)}</pre>
         </details>
