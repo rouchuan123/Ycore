@@ -74,6 +74,8 @@ namespace YCore {
             int first=para.Start,last=para.End;
             if(last-first<=30000)result["paragraph"]=Snapshot(para,first,last,length,true);
             result["length"]=length;
+            result["readOnly"]=doc.ReadOnly;
+            result["protectedDocument"]=doc.ProtectionType!=Word.WdProtectionType.wdNoProtection;
             return result;
         }
         Target Resolve(string id){
@@ -142,16 +144,43 @@ namespace YCore {
             }
             return new {parts,skipped,next=-1};
         }
+        // Range.Text can contain extra cell delimiters or omit field codes.
+        // Never apply a projected string offset unless the native prefix agrees.
+        int TextPosition(Target source,int offset){
+            int start=source.Range.Start,end=source.Range.End;
+            if(offset==0)return start;
+            int low=start,high=end;
+            int point=Math.Min(start+offset,end);
+            while(low<=high){
+                var prefix=doc.Range(start,point).Text??"";
+                if(prefix.Length==offset){
+                    if(source.Text.StartsWith(prefix,StringComparison.Ordinal))return point;
+                    break;
+                }
+                if(prefix.Length<offset)low=point+1;
+                else high=point-1;
+                point=low+(high-low)/2;
+            }
+            throw new InvalidOperationException("原文与 Word 位置无法精确对应，请缩小读取范围。");
+        }
         internal object Execute(string op,Map args){
             Check();
             if(args.ContainsKey("reviewFingerprint")&&args.Str("reviewFingerprint")!=Hash(doc.Content.End+"|"+doc.Content.Text))
                 throw new InvalidOperationException("全文检查后文档已发生变化，请重新检查。");
             switch(op){
+                case "subranges":{
+                    var parts=new List<object>();
+                    foreach(Map item in (System.Collections.IEnumerable)args["items"]){
+                        if(parts.Count>=50)throw new InvalidOperationException("每次最多定位 50 处");
+                        parts.Add(Execute("subrange",item));
+                    }
+                    return new {parts};
+                }
                 case "subrange":{
                     string parent=args.Str("ref"),text=args.Str("text");
                     var source=Resolve(parent);
                     int nth=Convert.ToInt32(args["occurrence"]);
-                    if(text.Length==0||nth<1||nth>1000||source.Range.End-source.Range.Start!=source.Text.Length)
+                    if(text.Length==0||nth<1||nth>1000)
                         throw new InvalidOperationException("引用位置不精确，请用 word_find 直接定位。");
                     int offset=0;
                     for(int i=0;i<nth;i++){
@@ -159,8 +188,9 @@ namespace YCore {
                         if(hit<0)throw new InvalidOperationException("指定原文在该范围内不存在。");
                         offset=hit+text.Length;
                     }
-                    int end=source.Range.Start+offset;
-                    var part=doc.Range(end-text.Length,end);
+                    int begin=TextPosition(source,offset-text.Length);
+                    if(begin+text.Length>source.Range.End)throw new InvalidOperationException("目标超出原文范围。");
+                    var part=doc.Range(begin,begin+text.Length);
                     if(part.Text!=text)throw new InvalidOperationException("Word 位置与原文不符。");
                     if(args.Str("point")=="before")part.Collapse(Word.WdCollapseDirection.wdCollapseStart);
                     if(args.Str("point")=="after")part.Collapse(Word.WdCollapseDirection.wdCollapseEnd);
@@ -180,7 +210,12 @@ namespace YCore {
                 case "citations":return CheckCitations();
                 case "inspectUndo":return InspectUndo();
                 case "undo":return UndoOwnGroup(args.Str("token"));
-                case "extract":return ExtractRules();
+                case "validateTemplate":{
+                    ValidateRules(args);
+                    ValidateRunning(args.Child("running"),Enabled(args.Child("heading1"),"builtin"));
+                    return new {valid=true};
+                }
+                case "extract":return ExtractRules(args.Child("assignment"));
                 case "deliver":return Deliver(args);
                 case "objects":return ObjectList(args);
                 case "textEquations":return FindTextEquations(args);
@@ -191,13 +226,22 @@ namespace YCore {
                 case "format":return ApplyFormat(args);
                 case "headingGaps":return HeadingGaps(args);
                 case "mentions":return Mentions(args);
+                case "blocks":return Blocks(args);
                 case "outline":return Outline(args);
                 case "section":return Section(args);
                 case "read":{
                     int start=Convert.ToInt32(args["start"]);
                     int count=Convert.ToInt32(args["count"]);
                     if(start<0||start>=doc.Content.End||count<1||count>20000)throw new InvalidOperationException("读取位置或长度超出范围");
-                    var r=Snapshot(doc.Range(start,Math.Min(start+count,doc.Content.End)));
+                    int end=Math.Min(start+count,doc.Content.End);
+                    var known=args.Str("knownRef");
+                    if(!String.IsNullOrEmpty(known)){
+                        Target cached;
+                        if(targets.TryGetValue(known,out cached)&&cached.Range.Document==doc&&cached.Range.Start==start&&
+                           cached.Range.End==end&&cached.Text==(cached.Range.Text??"")&&Surroundings(cached.Range)==cached.Surroundings)
+                            return new {reused=true,@ref=known,start,end,length=doc.Content.End};
+                    }
+                    var r=Snapshot(doc.Range(start,end));
                     r["length"]=doc.Content.End;
                     return r;
                 }
@@ -220,8 +264,9 @@ namespace YCore {
             }
         }
         void Editable(){
-            if(doc.ReadOnly||doc.ProtectionType!=Word.WdProtectionType.wdNoProtection)
-                throw new InvalidOperationException("此文档只读或受保护。");
+            if(doc.ReadOnly)throw new InvalidOperationException("当前 Word 文档为只读。请另存为可编辑副本或取消文件只读属性后重新打开。");
+            if(doc.ProtectionType!=Word.WdProtectionType.wdNoProtection)
+                throw new InvalidOperationException("当前 Word 文档已启用编辑保护，请先确认编辑权限。");
         }
     }
 }

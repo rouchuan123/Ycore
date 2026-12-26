@@ -53,7 +53,13 @@ namespace YCore {
                     }
                     case "tables":{
                         var table=doc.Tables[i];
-                        list.Add(new {i,start=table.Range.Start,end=table.Range.End,uniform=SimpleGrid(table),cells=table.Range.Cells.Count});
+                        var range=table.Range;
+                        var simple=SimpleGrid(table);
+                        var preview=range.Text??"";
+                        var before=doc.Range(Math.Max(0,range.Start-120),range.Start).Text;
+                        list.Add(new {i,start=range.Start,end=range.End,uniform=simple,cells=range.Cells.Count,
+                            rows=simple?(int?)table.Rows.Count:null,columns=simple?(int?)table.Columns.Count:null,
+                            before,preview=preview.Substring(0,Math.Min(300,preview.Length)),truncated=preview.Length>300});
                         break;
                     }
                     case "bookmarks":{
@@ -143,6 +149,40 @@ namespace YCore {
                 (!Enabled(args,"repeatHeader")||header.HeadingFormat==-1);
             return new {verified=ok,rows=table.Rows.Count,columns=table.Columns.Count,repeatHeader=header.HeadingFormat==-1};
         }
+        object ComposeLatex(Map args,string text,int index,Word.UndoRecord undo){
+            if(text.Length>2000||Regex.IsMatch(text,@"[\x00-\x1f]"))throw new FormatException();
+            XElement markup;
+            try{markup=EquationMarkup.Parse(text);}
+            catch(FormatException){return new {execution_status="not_applied",reason="LaTeX 语法或命令不支持，请修正表达式。"};}
+            var scratch=doc.Application.Documents.Add(Visible:false);
+            try{
+                scratch.TrackRevisions=false;
+                scratch.Content.InsertXML(EquationMarkup.Package(new[]{markup}));
+                var source=scratch.Paragraphs.First.Range;
+                if(source.OMaths.Count!=1||!EquationMarkup.Matches(markup,source.WordOpenXML))
+                    return new {execution_status="not_applied",reason="原生公式预检失败，请检查表达式。"};
+                if(doc.Application.ActiveWindow.Hwnd!=hwnd||objectStamp!=FormatStamp())
+                    throw new InvalidOperationException("窗口或文档已变化");
+                Editable();
+                var range=index==0?Point(args):doc.OMaths[index].Range.Duplicate;
+                if(index!=0&&(range.Text!=args.Str("original")||range.Fields.Count+range.Bookmarks.Count+
+                    range.Comments.Count+range.ContentControls.Count+range.Revisions.Count>0||
+                    range.ParentContentControl!=null||range.OMaths.Count!=1))
+                    throw new InvalidOperationException("原公式已变化或受保护");
+                int start=range.Start,total=doc.OMaths.Count;
+                var paragraph=range.Paragraphs.First.Range;
+                string left=doc.Range(paragraph.Start,start).Text??"",right=doc.Range(range.End,paragraph.End).Text??"";
+                BeginGroup(undo,"编辑原生公式");
+                try{
+                    range.FormattedText=source.OMaths[1].Range.FormattedText;
+                    var result=doc.Range(start,start+1).Paragraphs.First.Range;
+                    var item=result.OMaths.Cast<Word.OMath>().Single(x=>x.Range.Start==start);
+                    bool verified=doc.OMaths.Count==total+(index==0?1:0)&&EquationMarkup.Matches(markup,item.Range.WordOpenXML)
+                        &&(doc.Range(result.Start,start).Text??"")==left&&(doc.Range(item.Range.End,result.End).Text??"")==right;
+                    return new {verified,expression=item.Range.Text,functions=item.Functions.Count};
+                }finally{targets.Clear();undo.EndCustomRecord();}
+            }finally{((Word._Document)scratch).Close(Word.WdSaveOptions.wdDoNotSaveChanges);}
+        }
         object Compose(Map args){
             Editable();
             string operation=args.Str("action");
@@ -157,6 +197,9 @@ namespace YCore {
             if(bookmark!=""&&!Regex.IsMatch(bookmark,@"^[A-Za-z][A-Za-z0-9_]{0,39}$"))throw new InvalidOperationException("书签名需以英文字母开头，最长 40 个字符");
             if(operation=="replaceEquation"&&(index<1||index>doc.OMaths.Count))
                 throw new InvalidOperationException("指定的原生公式不存在，普通公式文本需要先转换。");
+            if((operation=="insertEquation"||operation=="replaceEquation")&&text.Contains("\\")){
+                return ComposeLatex(args,text,operation=="insertEquation"?0:index,undo);
+            }
             BeginGroup(undo,"学术编辑");
             try {
                 if(operation=="threeLineTable")return ThreeLines(index,args);

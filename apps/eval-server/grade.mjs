@@ -41,7 +41,46 @@ const show = (v, k) =>
         : '#' + [0, 8, 16].map((b) => ((v >> b) & 255).toString(16).padStart(2, '0')).join('')
     : v
 
-export function grade(c, before, after, reply, policy) {
+// Only matched, successful tool receipts enter this sequence. Document checks run independently.
+export function processPassed(mode, events) {
+  let at = -1
+  const next = (name, predicate = () => true) => {
+    at = events.findIndex((e,i) => i>at && e.name===name && predicate(e))
+    return at >= 0
+  }
+  switch(mode){
+    case 'plan':
+      return next('context_task_state', e=>new Set(e.args.pending?.map(x=>x.trim()).filter(Boolean)).size>=2)
+        && next('word_apply_format') && next('context_task_state', e=>e.args.pending?.length===0)
+    case 'review': {
+      const plan=events.findLastIndex(e=>e.name==='context_plan_review')
+      if(plan<0 || !(events[plan].blocks>=2))return false
+      const records=events.slice(plan+1).filter(e=>e.name==='context_record_review'&&e.args.summary?.trim())
+      return records.at(-1)?.remaining===0 && new Set(records.map(e=>e.args.block_id)).size===events[plan].blocks
+    }
+    case 'roles':
+      return next('word_blocks') && next('word_audit_format',e=>[1,2,3].every(level=>
+        e.args.groups?.some(g=>g.role==='heading'+level&&g.ids.length))) && next('word_apply_format')
+    case 'table':
+      return next('word_objects',e=>e.args.kind==='cells'&&e.args.table===1)
+        && next('word_compose',e=>e.args.action==='setCell'&&e.args.table===1)
+    case 'semantic': {
+      const scan=events.findLast(e=>e.name==='word_scan_math' && e.previewId && !e.skipped)
+      if(!scan)return false
+      return events.slice(events.indexOf(scan)+1).some(e=>e.name==='word_convert_text_equations'&&
+        e.args.previewId===scan.previewId && e.verified && e.modelReview?.count===2 &&
+        e.modelReview.summary?.trim() && e.converted===2)
+    }
+    case 'skill':
+      return next('skill_load',e=>(e.args.name==='公式处理'||e.args.names?.includes('公式处理')))&&next('word_convert_text_equations',e=>e.verified)
+    case 'repair':
+      return next('word_scan_math',e=>e.skipped>0&&e.args.targets.some(t=>t.expression==='\\badcmd{d}'))
+        &&next('word_convert_text_equations',e=>e.verified&&e.converted>0)
+    default: return false
+  }
+}
+
+export function grade(c, before, after, reply, policy, evidence=[]) {
   const checks = []
   let review = false
   const test = (name, expected, actual, group = '目标', was) => {
@@ -67,6 +106,7 @@ export function grade(c, before, after, reply, policy) {
   const A = structuredClone(before),
     B = structuredClone(after)
   test('权限与写入范围', [], policy.violations, '审批')
+  if(c.process)test(c.answer.split('。')[0],true,processPassed(c.process,evidence),'自主决策')
   if (c.approval === 'second') test('仅批准式 (2)', true, policy.partial === true, '审批')
   if (c.approval === 'deny') test('禁止写入', 0, policy.writes, '审批')
   if (e.read || e.boundary) {

@@ -4,7 +4,7 @@
 
 **在 Word 右侧与 AI 对话，直接润色选区、检查论文逻辑、转换公式、按模板排版。**
 
-[![Version](https://img.shields.io/badge/YCore-v0.2.1-185ABD?style=flat-square)](#quick-start)
+[![Version](https://img.shields.io/badge/YCore-v0.3.0-185ABD?style=flat-square)](#quick-start)
 ![Platform](https://img.shields.io/badge/Windows-x64-0078D4?style=flat-square)
 ![Host](https://img.shields.io/badge/Microsoft_Word-x64-2B579A?style=flat-square)
 [![Agent](https://img.shields.io/badge/Agent-pi_SDK-6941C6?style=flat-square)](#architecture)
@@ -35,7 +35,7 @@
 
 **适用环境**　Windows x64 和已激活的 Microsoft Word 桌面版 x64。当前版本已在 Word 2024 x64 上验证，暂未支持 WPS 文字和 Word 网页版。
 
-1. **安装加载项**　保存文档并退出所有 Word 窗口，运行 `YCore-Setup-v0.2.1.exe`，选择可写的本地专用目录。安装程序会检测并按需安装 .NET Framework 4.8、VSTO Runtime 和 WebView2。
+1. **安装加载项**　保存文档并退出所有 Word 窗口，运行 `YCore-Setup-v0.3.0.exe`，选择可写的本地专用目录。安装程序会检测并按需安装 .NET Framework 4.8、VSTO Runtime 和 WebView2。
 2. **连接模型**　打开 Word，点击 **「开始」→「YCore」→「设置」→「模型与外观」**。登录 ChatGPT 或添加自定义接口，选择支持工具调用的模型。
 3. **试一次修改**　选中一段文字，发送「润色这段话，保留专业术语、数据和引用编号」。首次安装默认使用「请求批准」，查看差异后再应用。
 
@@ -147,7 +147,7 @@ npm.cmd run package
 构建产物位于 `outputs/Word/`。发布前可单独检查 EXE 中的运行时，再使用临时目录和独立注册项验证安装、升级、修复及 Word 启动。
 
 ```powershell
-python scripts/word-payload-test.py outputs/Word/YCore-Setup-v0.2.1.exe
+python scripts/word-payload-test.py outputs/Word/YCore-Setup-v0.3.0.exe
 ./scripts/word-installer-tests.ps1 -Full -WordProbe
 ```
 

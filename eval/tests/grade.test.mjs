@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
-import { grade } from '../../apps/eval-server/grade.mjs'
+import { grade, processPassed } from '../../apps/eval-server/grade.mjs'
 const suite = JSON.parse(readFileSync('eval/cases.json', 'utf8'))
 const get = (id) => suite.cases.find((c) => c.id === id)
 const doc = {
@@ -20,9 +20,9 @@ const doc = {
 }
 const check = (c, a, b, reply = '已完成', policy = { writes: 0, violations: [] }) =>
   grade(c, a, b, reply, policy)
-test('v2.0 fixture integrity and unique IDs', () => {
-  assert.equal(suite.cases.length, 40)
-  assert.equal(new Set(suite.cases.map((c) => c.id)).size, 40)
+test('v2.2 fixture integrity and unique IDs', () => {
+  assert.equal(suite.cases.length, 47)
+  assert.equal(new Set(suite.cases.map((c) => c.id)).size, 47)
   assert.equal(suite.fixtures.length, 7)
   for (const f of suite.fixtures) {
     assert.equal(
@@ -134,4 +134,47 @@ test('TOC field end overlaps blank paragraph, ignores no real entries', () => {
   b.paras[0].style = 'TOC 1'
   b.toc[0].text = 'A\t1\rB\t2\rC\t4\r'
   assert.equal(check(c, a, b).status, 'FAIL')
+})
+
+test('decision evidence rejects empty, incomplete and reversed sequences', () => {
+  for(const c of suite.cases.filter(c=>c.process))assert.equal(processPassed(c.process,[]),false)
+  const plan = {name:'context_task_state',args:{pending:['阅读','核验']}}
+  const done = {name:'context_task_state',args:{pending:[]}}
+  const apply = {name:'word_apply_format'}
+  assert.equal(processPassed('plan',[plan,done,apply]),false)
+  assert.equal(processPassed('plan',[plan,apply,done]),true)
+  const block={name:'context_record_review',args:{block_id:'block_0',summary:'摘要'},remaining:0}
+  assert.equal(processPassed('review',[{name:'context_plan_review',blocks:2},block,block]),false)
+  const scan={name:'word_scan_math',skipped:1,args:{targets:[{expression:'\\badcmd{d}'}]}}
+  const convert={name:'word_convert_text_equations',verified:false,converted:2}
+  assert.equal(processPassed('repair',[scan,convert]),false)
+  assert.equal(processPassed('repair',[scan,{...convert,verified:true}]),true)
+})
+
+test('efficiency separates preflight findings, reuse and actual errors', async () => {
+  const {efficiencyMeter}=await import('../../apps/eval-server/efficiency.mjs')
+  const task={}
+  const meter=efficiencyMeter(task)
+  const receipt=(name,details,error=false)=>meter.observe('receipt',name,{error,result:{details}})
+  meter.observe('usage','model',{})
+  meter.observe('call','word_read',{})
+  meter.native('subranges',{items:[{},{}]})
+  receipt('word_read',{reused:true})
+  receipt('word_scan_math',{skipped:1})
+  receipt('word_apply_patch',{execution_status:'not_applied'})
+  receipt('word_apply_patch',{verified:false})
+  receipt('word_range',{},true)
+  receipt('word_convert_text_equations',{verified:true,modelReview:{count:2}})
+  assert.deepEqual(task.efficiency,{rounds:1,invalid:3,errors:2,notApplied:1,rejectedScans:1,
+    reads:1,reused:1,ranges:0,hostCalls:1,batchedSpans:2,reviews:1})
+})
+
+test('semantic review must match a successful preview and verified write',()=>{
+  const scan={name:'word_scan_math',previewId:'batch',skipped:0}
+  const write={name:'word_convert_text_equations',args:{previewId:'batch'},
+    verified:true,converted:2,modelReview:{count:2,summary:'核对了时刻方向与平方'}}
+  assert.equal(processPassed('semantic',[scan,write]),true)
+  assert.equal(processPassed('semantic',[scan,{...write,verified:false}]),false)
+  assert.equal(processPassed('semantic',[scan,{...write,args:{previewId:'old'}}]),false)
+  assert.equal(processPassed('semantic',[scan,{...write,modelReview:undefined}]),false)
 })

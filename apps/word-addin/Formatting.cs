@@ -11,7 +11,7 @@ namespace YCore {
             public string Id,Stamp;
             public Word.Range Selection;
             public List<Row> Rows;
-            public Map Rules;
+            public Map Rules,Assignment;
             public Dictionary<string,int> Differences;
         }
         FormatPlan plan;
@@ -188,8 +188,9 @@ namespace YCore {
             }
             return diff;
         }
-        object ExtractRules(){
-            var rows=Scan();
+        object ExtractRules(Map assignment){
+            var rows=Scan(assignment==null);
+            if(assignment!=null)AssignRoles(rows,assignment);
             var samples=new Map();
             foreach(var group in rows.GroupBy(Category)){
                 if(!new[]{"body","heading1","heading2","heading3","caption","reference"}.Contains(group.Key))continue;
@@ -218,7 +219,7 @@ namespace YCore {
             samples["page"]=new Map{{"width",mm(page.PageWidth)},{"height",mm(page.PageHeight)},{"left",mm(page.LeftMargin)},
                 {"right",mm(page.RightMargin)},{"top",mm(page.TopMargin)},{"bottom",mm(page.BottomMargin)},{"gutter",mm(page.Gutter)},
                 {"header",mm(page.HeaderDistance)},{"footer",mm(page.FooterDistance)}};
-            return new {rules=samples,source="每类最长段和首节抽样，需确认后复用"};
+            return new {rules=samples,source=assignment!=null?"模型指定段落与首节":"每类最长段和首节抽样，需确认后复用"};
         }
         Dictionary<string,int> CheckFormat(FormatPlan fp,bool apply){
             var result=new Dictionary<string,int>();
@@ -293,10 +294,16 @@ namespace YCore {
         }
         FormatPlan PrepareAudit(Map rules){
             plan=null;
+            var assignment=rules.Child("assignment");
+            if(assignment!=null){
+                rules=new Map(rules);
+                rules.Remove("assignment");
+            }
             ValidateRules(rules);
             ValidateRunning(rules.Child("running"),Enabled(rules.Child("heading1"),"builtin"));
             if(rules.ContainsKey("running"))Running(rules.Child("running"),false);
-            var fp=new FormatPlan{Id=Guid.NewGuid().ToString("N"),Rules=rules,Rows=Scan()};
+            var fp=new FormatPlan{Id=Guid.NewGuid().ToString("N"),Rules=rules,Rows=Scan(assignment==null&&rules.Keys.Any(k=>!new[]{"allText","page","running"}.Contains(k))),Assignment=assignment};
+            if(assignment!=null)AssignRoles(fp.Rows,assignment);
             if(Enabled(rules.Child("running"),"chapter")&&!fp.Rows.Any(r=>r.level==1))throw new InvalidOperationException("未识别到章标题");
             return fp;
         }

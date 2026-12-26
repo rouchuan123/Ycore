@@ -732,3 +732,14 @@ pre {
     max-width: 100%;
   }
 }
+
+.efficiency {
+  padding: 10px 14px;
+  margin: 12px 0;
+  background: #f5f7fa;
+  border-radius: 8px;
+  color: #38465a;
+  font-size: 13px;
+  line-height: 1.8;
+  overflow-wrap: anywhere;
+}

@@ -42,6 +42,7 @@ import './style.css'
 
 type Model = { provider: string; model: string; level: string; levels?: string[]; current?: boolean }
 type Case = {
+  process?: string
   id: string
   name: string
   fixture: string
@@ -63,6 +64,10 @@ type Task = {
   started: number
   duration: number
   tokens: number | null
+  efficiency?: {
+    rounds:number; invalid:number; errors:number; notApplied:number; rejectedScans:number
+    reads:number; reused:number; ranges:number; hostCalls:number; batchedSpans:number; reviews:number
+  }
   tools: number
   files: boolean
   last?: string
@@ -140,6 +145,15 @@ const post = async (path: string, body?: unknown) => {
 function Status({ state }: { state: string }) {
   return <span className={'status ' + state}>{statuses[state] || state}</span>
 }
+function efficiencySummary(tasks: Task[]) {
+  const rows = tasks.filter(t=>done(t) && t.duration != null)
+  if(!rows.length || rows.some(t=>!t.efficiency)) return '效率数据未收齐'
+  const total = (key: keyof NonNullable<Task['efficiency']>) => rows.reduce((s,t)=>s+t.efficiency![key],0)
+  const calls = rows.reduce((s,t)=>s+t.tools,0)
+  const invalid = calls ? total('invalid')+'/'+calls+'（'+percent(total('invalid'),calls)+'）' : '—'
+  const reused = total('reads') ? total('reused')+'/'+total('reads') : '—'
+  return '平均调用 '+(calls/rows.length).toFixed(1)+' 次　无效 '+invalid+'　复用读取 '+reused+'　模型复核 '+total('reviews')+' 批'
+}
 function Stats({ tasks: t }: { tasks: Task[] }) {
   const numbers = [
     ['严格通过率', rate(t)],
@@ -216,6 +230,12 @@ function Details({
         <p>
           {label(t.config)} · {seconds(t.duration)} · {t.tokens ?? '—'} Tokens · {t.tools} 次工具调用
         </p>
+        {t.efficiency && <div className="efficiency">
+          <b>执行效率</b>　模型 {t.efficiency.rounds} 轮 · 宿主调用 {t.efficiency.hostCalls} 次
+          <div>无效调用 {t.efficiency.invalid} 次（错误或验证失败 {t.efficiency.errors}，明确未执行 {t.efficiency.notApplied}）</div>
+          <div>正文读取 {t.efficiency.reads} 次，复用 {t.efficiency.reused} 次 · 单独定位 {t.efficiency.ranges} 次 · 批量定位 {t.efficiency.batchedSpans} 处</div>
+          <div>预检发现问题 {t.efficiency.rejectedScans} 批 · 模型复核后提交 {t.efficiency.reviews} 批</div>
+        </div>}
         <div className="prompt">{c.prompt}</div>
         <p>标准答案　{c.answer}</p>
         {t.error && <p className="danger">{t.error}</p>}
@@ -648,6 +668,8 @@ function App() {
                     <div className="chips">
                       {[
                         ['全部用例', () => true],
+                        ['自主决策', (c: Case) => !!c.process],
+                        ['原始 40 题', (c: Case) => !c.process],
                         [
                           '快速测试',
                           (c: Case) =>
@@ -655,8 +677,8 @@ function App() {
                               c.id,
                             ),
                         ],
-                        ['基础排版', (c: Case) => c.fixture <= 'D04'],
-                        ['结构编辑', (c: Case) => c.fixture > 'D04'],
+                        ['基础排版', (c: Case) => !c.process && c.fixture <= 'D04'],
+                        ['结构编辑', (c: Case) => !c.process && c.fixture > 'D04'],
                       ].map(([title, fn]: any) => (
                         <button
                           className={
@@ -1028,6 +1050,7 @@ function App() {
                         <span>{ts.filter((t) => t.unintended).length}</span>
                       </div>
                     ))}
+                    {[compare,compareB].map((rows,i)=><p key={i} className="efficiency"><b>{i?'B':'A'}</b>　{efficiencySummary(rows)}</p>)}
                   </div>
                   <div className="card">
                     {compare.map((t, i) => {
@@ -1201,6 +1224,7 @@ function RunPage({
         </select>
       </div>
       <Stats tasks={t} />
+      <div className="efficiency">{efficiencySummary(t)}</div>
       <div className="card">
         <div className="row wrap">
           普通任务 {rate(normal)}　部分批准 {rate(t.filter((x) => x.caseId === 'D09-09'))}　边界{' '}

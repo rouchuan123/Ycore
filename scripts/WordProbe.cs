@@ -1,4 +1,6 @@
 using System;
+using System.Linq;
+using Map=System.Collections.Generic.Dictionary<string,object>;
 using System.Runtime.InteropServices;
 using System.Diagnostics;
 using Word=Microsoft.Office.Interop.Word;
@@ -367,8 +369,10 @@ public sealed class Probe : MarshalByRefObject {
         var encoded=Convert.ToBase64String(System.IO.File.ReadAllBytes(path+".copy.docx"));
         var attachment=Wire.Parse(Wire.Json(Attachment.Extract("template.docx",encoded,"只提取格式模板")));
         var imported=attachment.Child("rules");
-        if(attachment.ContainsKey("text")||imported.Child("body").Str("east")!="宋体"||
-           Convert.ToDouble(imported.Child("heading1")["size"])!=16||
+        var samples=((System.Collections.IEnumerable)attachment["samples"]).Cast<Map>().Select(x=>x.Child("sample")).ToArray();
+        if(attachment.ContainsKey("text")||samples.Any(x=>x["preview"]!=null)||
+           !samples.Any(x=>x.Child("rule").Str("east")=="宋体")||
+           !samples.Any(x=>x.Child("rule").ContainsKey("size")&&Convert.ToDouble(x.Child("rule")["size"])==16)||
            Math.Abs(Convert.ToDouble(imported.Child("page")["top"])-30)>0.1)throw new Exception("Template extraction failed");
         engine.Execute("audit",imported);
         output.AppendLine("DOCX template import without body text OK");

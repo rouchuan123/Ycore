@@ -53,7 +53,9 @@ namespace YCore {
                     if(kind=="formatCopy"){
                         var local=new WordEngine(copy.Windows[1]);
                         copy.TrackRevisions=false;
-                        local.Audit(plan.Rules);
+                        var rules=new Map(plan.Rules);
+                        if(plan.Assignment!=null)rules["assignment"]=plan.Assignment;
+                        local.Audit(rules);
                         changes=local.ApplyFormat(new Map{{"plan",local.plan.Id},{"track",false}});
                         if(copy.Content.Text!=doc.Content.Text)throw new InvalidOperationException("排版后文字有变化，未交付副本。");
                         plan=null;

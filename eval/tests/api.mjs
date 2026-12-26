@@ -32,7 +32,7 @@ export async function verify(config) {
   }
   try {
     const info = await api('config')
-    assert.equal(info.suite.cases.length, 40)
+    assert.equal(info.suite.cases.length, 47)
     assert.equal(info.models.length, 1)
     assert.equal(info.models[0].model, config.model)
     const p = { name: '本机模拟', models: [config], ids: ['D01-03'], repeat: 2, timeout: 60 }
@@ -57,8 +57,12 @@ export async function verify(config) {
     for (const task of done.tasks) {
       assert.equal(task.status, 'PASS')
       const t = await api('task?id=' + task.id)
-      assert.equal(t.tools, 2)
-      assert.equal(t.tokens, 165)
+      assert.equal(t.tools, 3)
+      assert.equal(t.efficiency.invalid, 0)
+      assert.equal(t.efficiency.rounds, 4)
+      assert.equal(t.efficiency.hostCalls, 3)
+      assert.deepEqual(task.efficiency,t.efficiency)
+      assert.equal(t.tokens, 220)
       assert.equal(
         t.checks.every((x) => x.ok),
         true,

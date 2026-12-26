@@ -15,7 +15,7 @@ try {
     }
     if(Get-Process WINWORD -ErrorAction SilentlyContinue){throw 'Close Word before running release tests'}
     if(!$UseExistingPackage){./scripts/package-word.ps1}
-    $setup="$pwd\outputs\Word\YCore-Setup-v0.2.1.exe"
+    $setup="$pwd\outputs\Word\YCore-Setup-v0.3.0.exe"
     function Invoke-YCoreTestInstaller([string[]]$Options,[int]$Expected=0){
         $p=Start-Process -FilePath $setup -ArgumentList $Options -PassThru -Wait
         if($p.ExitCode -ne $Expected){throw "Unexpected installer exit $($p.ExitCode)"}

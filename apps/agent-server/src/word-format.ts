@@ -34,7 +34,12 @@ export const formatRules=Type.Object({
   page:Type.Optional(page),body:Type.Optional(style),heading1:Type.Optional(style),heading2:Type.Optional(style),
   heading3:Type.Optional(style),caption:Type.Optional(style),reference:Type.Optional(style),
 },{additionalProperties:false,minProperties:1});
+export const paragraphGroup=Type.Object({
+  role:Type.Union(['body','heading1','heading2','heading3','caption','reference'].map(x=>Type.Literal(x))),
+  ids:Type.Array(Type.Integer({minimum:1}),{minItems:1,maxItems:1000,description:'word_blocks 返回的段落编号，按上下文选择，省略的段落不修改'}),
+},{additionalProperties:false});
 export const auditRules=Type.Object({...formatRules.properties,
+  groups:Type.Optional(Type.Array(paragraphGroup,{minItems:1,maxItems:6})),
   unverified:Type.Optional(Type.Array(Type.String({minLength:1,maxLength:100}),{maxItems:40,description:'逐条列出用户或附件要求中没有可用字段、没有覆盖对应范围或者无法确认的项目和原因。不可遗漏。'}))
 },{additionalProperties:false,minProperties:1});
 const names:Record<string,string>={allText:'主文档全文（含表格）',selection:'选中文字',color:'字体颜色',italic:'斜体',underline:'下划线',strike:'删除线',script:'上下标',highlight:'突出显示',

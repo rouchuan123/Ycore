@@ -4,8 +4,8 @@
  */
 export type DocumentWrite = 'undo' | 'deliver' | 'convertTextEquations' | 'compose'
   | 'format' | 'edit' | 'patch' | 'comment';
-export type DocumentOperation = DocumentWrite | 'subrange' | 'selectionPage' | 'split'
-  | 'fingerprint' | 'structure' | 'dois' | 'citations' | 'inspectUndo' | 'extract'
+export type DocumentOperation = DocumentWrite | 'subranges' | 'subrange' | 'selectionPage' | 'split'
+  | 'fingerprint' | 'structure' | 'dois' | 'citations' | 'inspectUndo' | 'extract' | 'validateTemplate'
   | 'objects' | 'textEquations' | 'auditSelection' | 'audit' | 'headingGaps' | 'mentions'
-  | 'outline' | 'section' | 'read' | 'find' | 'review' | 'locate';
+  | 'blocks' | 'outline' | 'section' | 'read' | 'find' | 'review' | 'locate';
 export type DocumentHost = (op:DocumentOperation,args:object)=>Promise<any>;

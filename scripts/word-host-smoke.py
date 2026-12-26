@@ -108,7 +108,7 @@ if __name__=='__main__':
                     else:doc.Range(10,15).Select()
             assert test.wait(timeout=35)==0
             if mock.formatting:
-                assert mock.count==3 and mock.verified
+                assert mock.count==4 and mock.verified
                 assert doc.Content.Font.Size==13 and doc.Content.ParagraphFormat.LineSpacing==20
                 assert abs(doc.PageSetup.TopMargin*25.4/72-30)<.1 and doc.Content.Text==body+'\r'
                 assert doc.TrackRevisions==originalTrack
@@ -135,7 +135,7 @@ if __name__=='__main__':
                 print('Crossref + Word + approval OK')
                 sys.exit(0)
             if audit:
-                assert mock.count==(1 if mode=='audit-stop' else 2),mock.count
+                assert mock.count==(2 if mode=='audit-stop' else 3),mock.count
                 assert doc.Content.Text==body+'\r'
                 assert doc.Revisions.Count==0
                 print('Read-only audit verified',mode)

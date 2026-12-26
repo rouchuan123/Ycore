@@ -21,8 +21,40 @@ function plan(messages) {
       }
     })
   const last = results.at(-1) || {},
-    k = results.length,
-    id = c.id
+    n = results.length,
+    id = ({plan:'D04-13',roles:'D05-05',table:'D06-06',skill:'D09-04'})[c.process]??c.id
+  if (c.plan) return c.plan(n,last)
+  let k=n
+  if(c.process==='plan'){
+    if(!n)return ['context_task_state',{pending:['定位并排版','核验']}]
+    if(n===4)return ['context_task_state',{pending:[]}]
+    k--
+  }
+  if(c.process==='skill'){
+    if(!n)return ['skill_load',{name:'公式处理'}]
+    k--
+  }
+  if(c.process==='review')return [
+    ['context_plan_review',{dimensions:['标题层级'],breakBefore:[8]}],
+    ['word_read',{start:0,count:20000}],
+    ['context_record_review',{block_id:'block_1',summary:'协作调度及两级子标题为候选',findings:[]}],
+    ['context_record_review',{block_id:'block_0',summary:'研究背景及两级子标题为内置',findings:[]}],
+    '内置标题 1 研究背景 1.1 任务依赖 1.1.1 共享状态，候选标题 2 协作调度 2.1 并行分工 2.1.1 结果汇合'
+  ][n]
+  if(c.process==='semantic')return [
+    ['skill_load',{names:['公式处理','文档校对']}],
+    ['word_read',{start:0,count:20000}],
+    ['word_scan_math',{parentRef:last.ref,targets:['s_i=b-a','e=d^2'].map(original=>({original,expression:original}))}],
+    ['word_convert_text_equations',{previewId:last.previewId,review:{count:2,summary:'按时刻定义用接收 b 减发送 a，差值 d 平方保留上标。'}}],
+    '已按定义完成两条原生公式并保留编号。'
+  ][n]
+  if(c.process==='repair')return [
+    ['word_find',{text:'e=d^2',start:0}],
+    ['word_scan_math',{targets:[{ref:last.ref,expression:'\\badcmd{d}'}]}],
+    ['word_find',{text:'s_i=b-a',start:0}],
+    ['word_convert_text_equations',{targets:[{ref:last.ref},{ref:results[0]?.ref}]}],
+    '预检失败后按原式纠正并完成转换。'
+  ][n]
   const fmt = {
     'D01-01': { east: '宋体' },
     'D01-02': { latin: 'Times New Roman' },
@@ -52,18 +84,30 @@ function plan(messages) {
   if (id === 'D03-01' || id === 'D03-02') rules = { allText: { color: id === 'D03-01' ? '#000000' : 'auto' } }
   if (id === 'D05-05')
     rules = { heading1: { builtin: true }, heading2: { builtin: true }, heading3: { builtin: true } }
-  if (rules)
+  if (rules) {
+    const groups =
+      id === 'D05-05'
+        ? [1, 2, 3].map((level) => ({ role: 'heading' + level, ids: [2 * level, 2 * level + 6] }))
+        : rules.body
+          ? [{ role: 'body', ids: c.targets }]
+          : undefined
     return [
-      ['word_audit_format', rules],
+      ...(groups ? [['word_blocks', { start: 1 }]] : []),
+      ['word_audit_format', { ...rules, groups }],
       ['word_apply_format', { plan: last.plan }],
     ][k]
+  }
   if (font[id] && !k) return ['word_format_selection', { apply: true, font: font[id] }]
   if (id === 'D02-13') return '目前不支持修改选区字号。'
   if (id === 'D05-01')
     return k
       ? '内置标题 1 研究背景 1.1 任务依赖 1.1.1 共享状态，候选标题 2 协作调度 2.1 并行分工 2.1.1 结果汇合'
-      : ['word_outline', { start: 0 }]
-  if (id === 'D05-07' && !k) return ['word_heading_spacing', { spaces: 2 }]
+      : ['word_blocks', { start: 1 }]
+  if (id === 'D05-07')
+    return [
+      ['word_blocks', { start: 1 }],
+      ['word_heading_spacing', { ids: c.targets, prefixes:['1','1.1','1.1.1','2','2.1','2.1.1'], spaces: 2 }],
+    ][k]
   if (id === 'D05-09')
     return [
       ['word_selection', {}],
@@ -96,14 +140,21 @@ function plan(messages) {
   if (id === 'D09-01')
     return k
       ? '第一章 x_t、y_i、(1) s_i=b-a、(2) e=d^2；第二章 x_t、z=max(p,q)、符号 σ_i、表格 u_k'
-      : ['word_scan_math', { scope: 'all' }]
+      : ['word_blocks', { start: 1 }]
   if (id === 'D09-04' || id === 'D09-05')
     return [
       id === 'D09-04' ? ['word_find', { text: 'x_t', start: 120 }] : ['word_selection', {}],
       ['word_convert_text_equations', { targets: [{ ref: last.ref }] }],
     ][k]
-  if (id.startsWith('D09') && !k)
-    return ['word_convert_text_equations', { scope: id === 'D09-03' ? 'display' : 'numbered' }]
+  if (id.startsWith('D09')) {
+    const terms = ['s_i=b-a', 'e=d^2', ...(id === 'D09-03' ? ['z=max(p,q)'] : [])]
+    if (k < terms.length) return ['word_find', { text: terms[k], start: 0 }]
+    if (k === terms.length)
+      return [
+        'word_convert_text_equations',
+        { targets: terms.map((expression, i) => ({ ref: results[i].ref, expression })) },
+      ]
+  }
 }
 const server = createServer(async (req, res) => {
   if (req.method === 'GET') {
@@ -180,7 +231,11 @@ try {
     visible: false,
   }
   console.log(batch.id)
-  if (process.argv.includes('--api')) {
+  if (process.argv.includes('--batch')) {
+    host = new WordHost()
+    c = await import('./batch.mjs')
+    await c.verify(host, models, config, root)
+  } else if (process.argv.includes('--api')) {
     c = suite.cases.find((x) => x.id === 'D01-03')
     await (await import('./api.mjs')).verify(config)
   } else {

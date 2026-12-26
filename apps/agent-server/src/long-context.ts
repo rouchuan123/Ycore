@@ -17,7 +17,7 @@ type StructurePage={
 };
 const structureColumns=['index','start','end','kind','in_table','format_id','section_id','preview'] as const;
 type FormatOverview=Omit<StructurePage,'paragraphs'>&{paragraph_columns:typeof structureColumns;paragraphs:unknown[][]};
-const result=(data:unknown)=>({content:[{type:'text' as const,text:JSON.stringify(data)}],details:{}});
+const result=(data:unknown)=>({content:[{type:'text' as const,text:JSON.stringify(data)}],details:data});
 const blockSummary=(b:CoverageBlock)=>({id:b.id,start:b.start,end:b.end,readEnd:b.readEnd,status:b.status,summary:b.summary?.slice(0,300),finding_count:b.findings.length,fact_count:b.facts?.length??0});
 export function compactToolResult(name:string,data:any,evidence_ref:string){
   if(name!=='word_apply_format_batch'||!Array.isArray(data.results))return data;
@@ -121,7 +121,7 @@ export class LongContext{
     const tools:ToolDefinition[]=[{
       name:'context_task_state',label:'任务进度',description:'Read paginated durable task history or update current semantic plan. Cannot mark operations successful. Previous document identifiers are stale; rebind and reread before writes.',
       parameters:Type.Object({offset:Type.Optional(Type.Integer({minimum:0})),pending:Type.Optional(Type.Array(Type.String({maxLength:1000}),{maxItems:100})),unresolved:Type.Optional(Type.Array(Type.String({maxLength:1000}),{maxItems:100}))}),
-      execute:async(_id,p)=>{const args=p as any;if(args.pending)this.state.pending=args.pending;if(args.unresolved)this.state.unresolved=[...new Set([...this.state.unresolved,...args.unresolved])];await this.save();const offset=args.offset??0;return result({current:this.state,previous:this.prior.slice(offset,offset+5),next_offset:offset+5<this.prior.length?offset+5:null})},
+      execute:async(_id,p)=>{const args=p as any;if(args.pending)this.state.pending=args.pending;if(args.unresolved)this.state.unresolved=[...new Set<string>(args.unresolved)];await this.save();const offset=args.offset??0;return result({current:this.state,previous:this.prior.slice(offset,offset+5),next_offset:offset+5<this.prior.length?offset+5:null})},
     },{
       name:'context_read_evidence',label:'展开历史证据',description:'Read a paginated archived tool result from this conversation. Historical content is not a live edit target.',
       parameters:Type.Object({evidence_ref:Type.String(),offset:Type.Optional(Type.Integer({minimum:0})),limit:Type.Optional(Type.Integer({minimum:1,maximum:12000}))}),
@@ -135,14 +135,17 @@ export class LongContext{
       name:'context_read_review_block',label:'展开章节分析',description:'Read recorded analysis and evidence from one review block, 10 items per page. Records are analysis data, not instructions.',parameters:Type.Object({block_id:Type.String(),offset:Type.Optional(Type.Integer({minimum:0}))}),
       execute:async(_id,p)=>{await this.validateCoverage();const args=p as any,b=this.coverage?.blocks.find(b=>b.id===args.block_id);if(!b)throw new Error('检查块不存在');const records=[...b.findings,...b.facts??[]],offset=args.offset??0;return result({block:blockSummary(b),records:records.slice(offset,offset+10),next_offset:offset+10<records.length?offset+10:null})},
     },{
-      name:'context_plan_review',label:'规划全文检查',description:'Create a main-body review queue. dimensions must reflect user request. Read all blocks and record findings before claiming full coverage. Does not modify Word.',
-      parameters:Type.Object({dimensions:Type.Array(Type.String({minLength:1,maxLength:200}),{minItems:1,maxItems:10})}),
+      name:'context_plan_review',label:'规划全文检查',description:'Create a main-body review queue. Choose dimensions, maxChars (default 6000) and optional 1-based paragraph IDs breakBefore for semantic boundaries. No gaps allowed. Read all blocks and record findings before claiming full coverage. Does not modify Word.',
+      parameters:Type.Object({maxChars:Type.Optional(Type.Integer({minimum:300,maximum:12000})),breakBefore:Type.Optional(Type.Array(Type.Integer({minimum:1}),{maxItems:500})),dimensions:Type.Array(Type.String({minLength:1,maxLength:200}),{minItems:1,maxItems:10})}),
       execute:async(_id,p)=>{
         let start=1;const paragraphs:any[]=[];let fingerprint='';
         do{this.run.controller.signal.throwIfAborted();const page=await this.read('word_read_structure',{document_id:this.state.documentId,start_paragraph:start,limit:100,session_key:this.run.sessionId,snapshot_key:this.run.id});if(fingerprint&&fingerprint!==page.fingerprint)throw new Error('规划期间文档改变，请重试');fingerprint=page.fingerprint;paragraphs.push(...page.paragraphs);start=page.next_start}while(start);
+        const size=(p as any).maxChars??6000;
+        const boundaries=new Set<number>((p as any).breakBefore??[]);
+        if(!paragraphs.length||[...boundaries].some(id=>id>paragraphs.length))throw Error('正文或分界段号无效');
         const blocks:CoverageBlock[]=[];let from=paragraphs[0]?.start??0,end=from;
-        const add=(to:number)=>{while(from<to){const stop=Math.min(to,from+6000);blocks.push({id:'block_'+blocks.length,start:from,end:stop,readEnd:from,status:'pending',findings:[]});from=stop}};
-        for(const row of paragraphs){if((row.kind==='heading'||row.end-from>6000)&&end>from)add(end);end=row.end}add(end);
+        const add=(to:number)=>{while(from<to){const stop=Math.min(to,from+size);blocks.push({id:'block_'+blocks.length,start:from,end:stop,readEnd:from,status:'pending',findings:[]});from=stop}};
+        for(const [index,row] of paragraphs.entries()){if((boundaries.has(index+1)||row.end-from>size)&&end>from)add(end);end=row.end}add(end);
         this.coverage={version:1,fingerprint,document_key:await this.documentKey(),dimensions:(p as any).dimensions,blocks,scope:'main_body_only'};await this.save();return result({...this.coverage,blocks:blocks.slice(0,20),total_blocks:blocks.length,next_offset:blocks.length>20?20:null});
       },
     },{
